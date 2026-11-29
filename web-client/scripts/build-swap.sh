@@ -69,8 +69,11 @@ stamp="$(date +%Y%m%d-%H%M%S)-$$"
 out="dist.build-$stamp"
 
 say "building into $out/ …"
+# The stamp becomes the string the running page prints in its header, so a
+# reader can tell which bundle their device loaded. Same value as the build
+# directory, so a stamp on screen names the directory to look in.
 # shellcheck disable=SC2046  # pnpm_cmd is intentionally word-split ("npx pnpm")
-$(pnpm_cmd) -C "$WEB" build --outDir "$out" --emptyOutDir
+UNBIEN_BUILD="$stamp" $(pnpm_cmd) -C "$WEB" build --outDir "$out" --emptyOutDir
 
 # The symlink target is relative, so moving the clone does not break it.
 if [[ -L "$WEB/dist" ]]; then

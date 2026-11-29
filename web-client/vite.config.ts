@@ -70,7 +70,12 @@ export default defineConfig({
     ],
   },
   // `buffer` (and the core's Buffer use) assumes the node global exists.
-  define: { global: "globalThis" },
+  define: {
+    global: "globalThis",
+    // Stamped by scripts/build-swap.sh (the build directory's name) so the
+    // running page can say which bundle it is. Empty here means `vite dev`.
+    __UNBIEN_BUILD__: JSON.stringify(process.env.UNBIEN_BUILD ?? ""),
+  },
   // The QR decoder is CJS and is only reached through a dynamic import, so the
   // dev server does not see it until someone scans — and discovering a new dep
   // mid-session makes Vite re-optimize and FULL-RELOAD the page, which lands
