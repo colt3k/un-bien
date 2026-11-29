@@ -178,7 +178,7 @@ describe("dispatchRpcCommand", () => {
       { type: "get_entries", id: "ge", since: "e0" },
       h,
     )
-    expect(h.getEntries).toHaveBeenCalledWith("e0")
+    expect(h.getEntries).toHaveBeenCalledWith("e0", false)
     expect(resp).toEqual({
       rpc: {
         type: "response",
@@ -195,11 +195,80 @@ describe("dispatchRpcCommand", () => {
       getEntries: vi.fn(async () => ({ entries: [], leafId: null })),
     })
     await dispatchRpcCommand({ type: "get_entries", id: "g2" }, h)
-    expect(h.getEntries).toHaveBeenCalledWith(undefined)
+    expect(h.getEntries).toHaveBeenCalledWith(undefined, false)
     // getEntries is optional — unset means the command falls through to null.
     expect(
       await dispatchRpcCommand({ type: "get_entries", id: "g3" }, handlers()),
     ).toBeNull()
+  })
+
+  // Design: image references. A client that wants image HANDLES instead of
+  // payloads says so on the request; one that says nothing gets the inline
+  // shape, unchanged. The flag is a request parameter rather than a capability
+  // because the native app renders inline bytes today and must keep doing so.
+  it("get_entries with imageRefs passes the flag through", async () => {
+    const h = handlers({
+      getEntries: vi.fn(async () => ({ entries: [], leafId: null })),
+    })
+    await dispatchRpcCommand(
+      { type: "get_entries", id: "g4", imageRefs: true },
+      h,
+    )
+    expect(h.getEntries).toHaveBeenCalledWith(undefined, true)
+  })
+
+  describe("get_image", () => {
+    it("resolves a ref to its bytes", async () => {
+      const h = handlers({
+        getImage: vi.fn(async () => ({ data: "QUJD", mime: "image/png" })),
+      })
+      const resp = await dispatchRpcCommand(
+        { type: "get_image", id: "gi", ref: "abc123" },
+        h,
+      )
+      expect(h.getImage).toHaveBeenCalledWith("abc123")
+      expect(resp).toEqual({
+        rpc: {
+          type: "response",
+          command: "get_image",
+          success: true,
+          id: "gi",
+          data: { data: "QUJD", mime: "image/png" },
+        },
+      })
+    })
+
+    it("a ref the log does not hold is an error the reader can read", async () => {
+      const h = handlers({ getImage: vi.fn(async () => undefined) })
+      const resp = await dispatchRpcCommand(
+        { type: "get_image", id: "gi2", ref: "gone" },
+        h,
+      )
+      expect(resp).toMatchObject({
+        rpc: {
+          type: "response",
+          command: "get_image",
+          success: false,
+          error: "get_image: no such image (gone)",
+        },
+      })
+    })
+
+    it("an empty ref is refused before any lookup", async () => {
+      const h = handlers({ getImage: vi.fn(async () => undefined) })
+      const resp = await dispatchRpcCommand({ type: "get_image", id: "gi3" }, h)
+      expect(h.getImage).not.toHaveBeenCalled()
+      expect(resp).toMatchObject({ rpc: { success: false } })
+    })
+
+    it("unwired → null (older bindings keep answering what they know)", async () => {
+      expect(
+        await dispatchRpcCommand(
+          { type: "get_image", id: "gi4", ref: "x" },
+          handlers(),
+        ),
+      ).toBeNull()
+    })
   })
 
   // get_entries backfill paging: the reply is ONE budget-bounded page; the

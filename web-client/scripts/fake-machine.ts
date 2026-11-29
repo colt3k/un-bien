@@ -12,6 +12,7 @@
  * It prints the pairing URI to paste into the web client.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
 import {
   RelayClient,
   ed25519KeypairFromSeed,
@@ -54,6 +55,20 @@ let syncSeenAt = 0
 /** A valid 1x1 transparent PNG, for the inline image blocks the double sends. */
 const TINY_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+/** `--image <path>`: put a REAL picture in the scripted tool result instead of
+ *  the 1×1 PNG. The default stays tiny because the smoke test is about the
+ *  protocol, not about moving megabytes — but a 72-byte payload cannot show
+ *  what a handle is saving, and this flag lets a demo do exactly that. */
+const DEMO_IMAGE: { data: string; mime: string } = (() => {
+  const path = arg("--image")
+  if (!path || !existsSync(path)) return { data: TINY_PNG, mime: "image/png" }
+  const mime = /\.(jpe?g)$/i.test(path)
+    ? "image/jpeg"
+    : /\.webp$/i.test(path)
+      ? "image/webp"
+      : "image/png"
+  return { data: readFileSync(path).toString("base64"), mime }
+})()
 const SESSION_ID = "smoke-session-1"
 /** Distinct on purpose: `pair_ok.hostname` is the MACHINE, `session_name` /
  *  `room_meta.name` is the SESSION. Same field names the real extension sends
@@ -192,6 +207,43 @@ function addEntry(message: Record<string, unknown>): Entry {
   }
   entries.push(entry)
   return entry
+}
+
+/** Design: image references — the same rule the real machine applies. A client
+ *  that asks for `imageRefs` gets a content-addressed handle in place of the
+ *  base64, and `get_image` answers the click. The stored entries keep their
+ *  bytes: the handle is what RIDES, not what is kept. */
+const imageRefFor = (data: string): string =>
+  createHash("sha256").update(data, "utf8").digest("hex").slice(0, 20)
+
+function stripImageBlocks(page: Entry[]): Entry[] {
+  return page.map((entry) => {
+    const message = entry.message as { content?: unknown } | undefined
+    const content = message?.content
+    if (!Array.isArray(content)) return entry
+    if (!content.some((b) => (b as { type?: string })?.type === "image"))
+      return entry
+    return {
+      ...entry,
+      message: {
+        ...message,
+        content: content.map((raw) => {
+          const block = raw as {
+            type?: string
+            data?: string
+            mimeType?: string
+          }
+          if (block?.type !== "image") return raw
+          return {
+            type: "image_ref",
+            ref: imageRefFor(String(block.data ?? "")),
+            mime: String(block.mimeType ?? ""),
+            bytes: Math.floor((String(block.data ?? "").length * 3) / 4),
+          }
+        }),
+      },
+    } as Entry
+  })
 }
 
 addEntry({
@@ -437,7 +489,11 @@ async function runTurn(
         type: "text",
         text: "Test Files  3 passed (3)\nTests  27 passed | 4 skipped (31)",
       },
-      { type: "image", mimeType: "image/png", data: TINY_PNG },
+      {
+        type: "image",
+        mimeType: DEMO_IMAGE.mime,
+        data: DEMO_IMAGE.data,
+      },
     ],
     isError: false,
   })
@@ -665,7 +721,8 @@ relay.on("message", async (line: string) => {
       if (ENTRIES_DELAY_MS > 0) await sleep(ENTRIES_DELAY_MS)
       const since = typeof frame.since === "string" ? frame.since : undefined
       const from = since ? entries.findIndex((e) => e.id === since) + 1 : 0
-      const page = entries.slice(from, from + 50)
+      let page = entries.slice(from, from + 50)
+      if (frame.imageRefs === true) page = stripImageBlocks(page)
       rpc(sender, {
         type: "response",
         id,
@@ -676,7 +733,51 @@ relay.on("message", async (line: string) => {
           leafId: page.length ? page[page.length - 1]?.id : undefined,
         },
       })
-      log(`get_entries since=${since ?? "root"} → ${page.length} entries`)
+      log(
+        `get_entries since=${since ?? "root"} → ${page.length} entries${
+          frame.imageRefs === true ? " (image refs)" : ""
+        }, ${JSON.stringify(page).length} bytes of JSON` +
+          (frame.imageRefs === true
+            ? ` (raw would be ${JSON.stringify(entries.slice(from, from + 50)).length})`
+            : ""),
+      )
+      return
+    }
+    case "get_image": {
+      // Design: image references. Resolve by scanning the stored entries, the
+      // same way the real machine does — the log is the only copy.
+      const ref = typeof frame.ref === "string" ? frame.ref : ""
+      let found: { data: string; mime: string } | undefined
+      for (const entry of entries) {
+        const content = (entry.message as { content?: unknown })?.content
+        if (!Array.isArray(content)) continue
+        for (const raw of content) {
+          const block = raw as {
+            type?: string
+            data?: string
+            mimeType?: string
+          }
+          if (block?.type !== "image") continue
+          if (imageRefFor(String(block.data ?? "")) !== ref) continue
+          found = {
+            data: String(block.data),
+            mime: String(block.mimeType ?? ""),
+          }
+        }
+        if (found) break
+      }
+      rpc(sender, {
+        type: "response",
+        id,
+        command: "get_image",
+        success: found !== undefined,
+        ...(found
+          ? { data: found }
+          : { error: `get_image: no such image (${ref})` }),
+      })
+      log(
+        `get_image ${ref || "(none)"} → ${found ? `${found.data.length} b64` : "not found"}`,
+      )
       return
     }
     case "prompt":

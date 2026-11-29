@@ -221,8 +221,19 @@ export interface RpcCommandHandlers {
    *  an empty page (design: get_entries backfill paging). This is the
    *  transcript source — the app reduces the raw entries itself; the extension
    *  does NOT replay them. An unknown `since` must throw `Entry not found:`
-   *  (pi-faithful error semantics, not a silent restart). */
-  getEntries?(since?: string): Promise<GetEntriesResult>
+   *  (pi-faithful error semantics, not a silent restart).
+   *
+   *  `imageRefs` (design: image references): when true, image blocks ride as
+   *  `{type:"image_ref", ref, mime, bytes}` handles instead of base64, and the
+   *  reader fetches the bytes with `getImage` on click. Absent/false keeps the
+   *  inline shape — the native app still renders that, so the flag is asked
+   *  for, never assumed. */
+  getEntries?(since?: string, imageRefs?: boolean): Promise<GetEntriesResult>
+  /** Resolve one image handle back to its bytes (design: image references).
+   *  Resolves to `{data, mime}`, or undefined when the session log no longer
+   *  holds that image — the caller turns that into a visible error rather than
+   *  an empty page. */
+  getImage?(ref: string): Promise<{ data: string; mime: string } | undefined>
   /** Native pi set_session_name (remote rename): sets the session display
    *  name — pi fires session_info_changed, which index.ts forwards to the
    *  app; the standard rpc reply is the app's success signal. */
@@ -547,11 +558,31 @@ export async function dispatchRpcCommand(
         if (!handlers.getEntries) return null
         const data = await handlers.getEntries(
           typeof frame.since === "string" ? frame.since : undefined,
+          frame.imageRefs === true,
         )
         return rpcResponse("get_entries", id, {
           success: true,
           data,
         })
+      }
+      case "get_image": {
+        if (!handlers.getImage) return null
+        const ref = typeof frame.ref === "string" ? frame.ref : ""
+        if (!ref)
+          return rpcResponse("get_image", id, {
+            success: false,
+            error: "get_image: no ref",
+          })
+        const image = await handlers.getImage(ref)
+        if (!image)
+          // Say it plainly: the reader clicked a link and the picture is not
+          // in the log. "no such image" beats an empty success they cannot act
+          // on, and it is quoted verbatim to them by the web client.
+          return rpcResponse("get_image", id, {
+            success: false,
+            error: `get_image: no such image (${ref})`,
+          })
+        return rpcResponse("get_image", id, { success: true, data: image })
       }
       default:
         return null // unhandled command: ignore (forward-compat)

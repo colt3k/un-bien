@@ -310,7 +310,8 @@ match pi's rpc contract (`text`→`message`, `model_id`→`modelId`,
 | list models           | `{rpc}` `get_available_models`  | — (data = Model[])                             |
 | compact               | `{rpc}` `compact`               | `customInstructions?`                          |
 | new session           | `{rpc}` `new_session`           | — (fresh session in the attached Pi)           |
-| transcript / delta    | `{rpc}` `get_entries`           | `since?` (leafId cursor) → `{entries, leafId}` |
+| transcript / delta    | `{rpc}` `get_entries`           | `since?` (leafId cursor), `imageRefs?` → `{entries, leafId}` |
+| fetch one image      | `{rpc}` `get_image`             | `ref` → `{data, mime}` (design: image references) |
 | answer a dialog       | `{rpc}` `extension_ui_response` | `id`, `value`/`confirmed`/`cancelled`          |
 | reconstruct panels+ui | `{ub}` `session_sync`           | `id`, `limit?`                                 |
 | remote launch         | `{ub}` `session_launch`         | `mode`, `cwd?`, `name?`                        |
@@ -366,6 +367,45 @@ command:"get_entries", data:{entries, leafId}}}` — the FULL session log
 
 Per-sender: a sync from peer A never lands on peer B's wire. A reconnect just
 re-issues both requests; `get_entries{since=leafId}` pulls only the delta.
+
+### image references (`get_entries{imageRefs}` + `get_image`)
+
+An image block is `{type:"image", data: base64, mimeType}` — the heaviest thing
+in the entry log, and until now it rode EVERY page, to EVERY device, for the
+life of the session (a 200 KB photo is ~163k characters re-read on every
+reload). A client that would rather not pay that asks:
+
+- `get_entries{since?, imageRefs: true}` → image blocks come back as
+  `{type:"image_ref", ref, mime, bytes}`. `ref` is hex sha256 of the base64
+  payload (first 20 chars) — content-addressed, so it needs no storage to keep
+  in sync and two copies of one picture collapse to one handle.
+- `get_image{ref}` → `{data, mime}`, answered by scanning the entry log. The
+  log is the only copy of the bytes; there is no cache to go stale.
+
+Why not a path: the file may be gone by the time the link is clicked, and pi's
+`read` re-encodes what it reads, so a path is not even the image the agent
+saw. The handle names the bytes.
+
+Three things this deliberately does NOT change:
+
+- **A client that does not ask is unaffected.** The flag is a request
+  parameter, not a capability, because the native app renders inline bytes
+  today and must keep doing so. No negotiation, no version skew.
+- **The live plane still carries inline bytes.** The machine broadcasts one
+  envelope to the whole room, so it cannot strip per peer. A fresh image
+  arrives once, inline; it becomes a handle on the next replay. The web client
+  renders both shapes as the same link, and keeps the bytes it already watched
+  arrive, so a row does not change appearance because the tab was reloaded.
+- **Identity is unchanged.** `identify` is `hash(role|timestamp|
+  contentSignature)`, and `contentSignature` maps BOTH `image` and `image_ref`
+  to `i:<mime>`. A handle that signed differently would give the same message a
+  different id on replay — the live row and its replay would stop matching and
+  one would vanish. That is a silent, permanent data loss, so it is pinned by a
+  test (`web-client/test/image-ref.test.ts`).
+
+The live extras are also why images no longer go through the entry truncation
+ladder: `fitEntryForTransport` used to cut a long base64 string mid-payload and
+hand the reader a broken image with no marker they could act on.
 
 ## extension_ui (envelope-only, both directions)
 

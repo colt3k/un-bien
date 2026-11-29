@@ -33,6 +33,7 @@ import type {
 import type { ClientMessage, ThinkingLevel } from "../protocol/types.js"
 import type { PlainPeerChannel } from "../transport/peer_channel.js"
 import { pageEntries, type RpcCommandHandlers } from "./rpc_inbound.js"
+import { resolveImageRef, stripImageBlocks } from "./image_refs.js"
 import {
   _deliverImageUserMessage,
   type ImagePipelineDeps,
@@ -289,7 +290,7 @@ export function createRpcHandlers(
       return { dispatched: true }
     },
     clearQueue: async () => requireAgent(deps).clearQueue(),
-    getEntries: async (since?: string) => {
+    getEntries: async (since?: string, imageRefs?: boolean) => {
       // Native pi get_entries, PAGED (design: get_entries backfill paging): the
       // app reconstructs the transcript itself from the raw entry log (each
       // message entry carries an AgentMessage), one budget-bounded page per
@@ -304,7 +305,7 @@ export function createRpcHandlers(
       // the fork side reads as "no history" — make the failure visible).
       if (!session)
         throw new Error("get_entries unavailable (no session bound)")
-      const { entries: all, leafId } = session.getEntries()
+      let { entries: all, leafId } = session.getEntries()
       // pi-faithful `since` semantics (rpc-mode.js): unknown id → error, not a
       // silent restart from the beginning.
       if (
@@ -312,7 +313,23 @@ export function createRpcHandlers(
         all.findIndex((e) => e.id === since) === -1
       )
         throw new Error(`Entry not found: ${since}`)
+      // Strip BEFORE paging (design: image references): the page budget is
+      // measured on what actually rides, so replacing the payloads first is
+      // what lets a page carry the transcript instead of one picture. It also
+      // takes images out of the truncation ladder in `fitEntryForTransport`,
+      // which used to cut a long base64 string mid-payload and hand the reader
+      // a broken image.
+      if (imageRefs === true) all = all.map(stripImageBlocks)
       return pageEntries(all, since, leafId)
+    },
+    getImage: async (ref: string) => {
+      // Design: image references. The bytes are never stored twice — the entry
+      // log is the only copy, so resolve by scanning it. A ref the log does
+      // not hold is reported, not swallowed (the reader clicked a link; they
+      // deserve to know the picture is gone).
+      const session = deps.session
+      if (!session) throw new Error("get_image unavailable (no session bound)")
+      return resolveImageRef(session.getEntries().entries, ref)
     },
   }
 }
