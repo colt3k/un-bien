@@ -26,6 +26,10 @@
         <div class="titles">
           <div id="sessionTitle" class="title">not connected</div>
           <div id="sessionSub" class="sub">add a relay to start</div>
+          <!-- Which bundle this page is running. A phone on a cached build and a
+               machine without the feature look the same on screen; this is the
+               one line that tells them apart without a rebuild. -->
+          <div id="buildStamp" class="build" title="client build this page is running"></div>
         </div>
         <!-- The compaction marker is a centred caption in the middle of the log,
              and the turn it just enabled buries it under new rows within
@@ -34,6 +38,16 @@
         <button
           id="compactionJump"
           class="compaction-jump"
+          type="button"
+          hidden
+        ></button>
+        <!-- How many pictures this session holds, and a jump to the nearest
+             one. Each image hides inside a tool card that looks like every
+             other card; without a count the transcript never says pictures
+             exist at all. -->
+        <button
+          id="imageJump"
+          class="image-jump"
           type="button"
           hidden
         ></button>

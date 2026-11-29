@@ -200,6 +200,24 @@ page` means the browser unloaded the page while the camera was open (iOS does
     the photo would be dropped, so the client refuses and says so.
   - HEIC (an iPhone camera set to High Efficiency) is refused at the picker with
     the setting to change; png / jpg / webp / gif are what the machine accepts.
+- **Images the session produces** (a `read` of a screenshot, a chart a tool
+  drew) appear inside the tool card as a small **thumbnail** with the file name
+  and size — `▣ screenshot.png · 201 KB · view` — not as a full picture in the
+  transcript. Tap the row and the image opens in a viewer over the log, with
+  `open in tab` in its bar if you want a browser tab instead.
+  - **Why not inline pictures.** An image's bytes live in pi's session log, so
+    inlining them meant re-reading every picture in the session on every
+    reload, to every device. On a phone over a tailnet link that is what made a
+    screenshot-heavy session feel sluggish to scroll. Now the transcript
+    carries a handle, and a picture costs its size only when you ask.
+  - **The thumbnail is lazy.** It fills when the row scrolls into view, so a
+    row you never reach is never fetched, and one picture is fetched at most
+    once per page however often you tap it.
+  - **Finding them.** The header carries `▣ N` — how many pictures the session
+    holds — and tapping it walks the log to the nearest one (tap again for the
+    next). A card carrying a picture shows `▣ 1` on its summary line, so it is
+    recognisable while skimming. This exists because a card with a picture
+    looks like every other card until you are already standing on it.
 - **⏱** queues the message as a follow-up for after the current turn. It carries
   attachments too — and an image send always rides pi's `prompt` verb with
   `streamingBehavior`, never the bare `steer`/`follow_up` commands, because

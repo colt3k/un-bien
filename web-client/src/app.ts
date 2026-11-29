@@ -31,6 +31,8 @@ import {
   type AskRequest,
   type TranscriptItem,
 } from "./reducer.js"
+import { pathArg } from "./tool-faces.js"
+import { imageChipLabel, imageChipTitle, imageRowIndices, pickImageTarget } from "./image-jump.js"
 import { deviceIdentity, devicePublicKey } from "./identity.js"
 import {
   MARKDOWN_BUDGET,
@@ -550,6 +552,11 @@ export class App {
   /** The "↑ <what the compaction said>" pointer in the header. It exists only
    *  because the marker row itself gets buried. See `syncCompactionChip`. */
   private readonly compactionJump = $<HTMLButtonElement>("compactionJump")
+  /** The "▣ N images" pointer in the header. A card carrying a picture looks
+   *  like every other card until the reader is standing on it, so the count
+   *  lives where they already look and one tap walks the window to one. See
+   *  `syncImageChip` and `jumpToImage`. */
+  private readonly imageJump = $<HTMLButtonElement>("imageJump")
   /** The "↓ N below" pill. It exists only because the pin can be off, and a
    *  reader who is not following needs to know the stream did not stop. */
   private readonly jumpToEnd = $<HTMLButtonElement>("jumpToEnd")
@@ -569,6 +576,28 @@ export class App {
    *  they are the composer's own state, not part of the transcript, and the
    *  fold has no idea what to do with a message that has not been sent. */
   private attachments: Attachment[] = []
+  /** Blob URLs for images already fetched by handle (design: image
+   *  references). Keyed by ref, so a second click on the same picture costs
+   *  nothing. Bounded by clicks rather than by session size, and the page
+   *  releases them on unload. */
+  private imageUrls = new Map<string, string>()
+  /** Fetches already started or finished, by handle. A double click on a
+   *  4 MB picture must not put 8 MB on a phone's link, and the second click
+   *  arrives long before the first resolves — so what is shared is the
+   *  IN-FLIGHT promise, not just the result. */
+  private imageFetches = new Map<
+    string,
+    Promise<{ data: string; mime: string } | undefined>
+  >()
+  /** The in-page image viewer. A tab is a poor target on a phone: Android
+   *  Chrome closes the blank tab opened inside the gesture before the bytes
+   *  arrive, and a popup-blocker toast is a poor explanation of that. The
+   *  dialog is the primary path; "open in tab" survives inside it as a real
+   *  anchor, which no blocker touches. */
+  private viewer?: HTMLDialogElement
+  /** Thumbnails fill as they scroll into view — see `observeThumb`. */
+  private thumbObserver?: IntersectionObserver
+  private thumbLinks = new WeakMap<HTMLImageElement, ImageLink>()
   /** Picks still being decoded and resized. A phone camera hands over a
    *  multi-megabyte photo and the read is async, so the strip has to say
    *  "reading" — otherwise a tap looks like a dead button. */
@@ -665,6 +694,9 @@ export class App {
   /** When the chip first appeared for `chipRowId`, for the fade. */
   private chipSince: number | null = null
   private chipFade: ReturnType<typeof setTimeout> | null = null
+  /** The row a jump just centred, to be flashed once so the reader's eye
+   *  lands on it rather than hunting. */
+  private pendingFlash: string | null = null
   private jumpWindow: TranscriptWindow | null = null
   private pendingJump: string | null = null
   /** What the last render drew, so a bare scroll can re-aim the chip without
@@ -1110,6 +1142,7 @@ export class App {
       this.render()
     })
     this.compactionJump.addEventListener("click", () => this.jumpToCompaction())
+    this.imageJump.addEventListener("click", () => this.jumpToImage())
     this.jumpToEnd.addEventListener("click", () => {
       // Reading the newest line. The next render re-pins the window to the tail
       // (so the rows that arrived while the pin was off get drawn) and scrolls
@@ -3144,12 +3177,17 @@ export class App {
       this.sub.textContent = `${
         this.active?.name ?? "session"
       } · ended on the machine — close to put it down`
+    // The picture count is a fact about the whole log, not about the slice on
+    // screen, so it is set before the scroll rules branch — every path ends a
+    // render, and only this one would otherwise cover them all.
+    this.syncImageChip(items)
     // A jump wins over both scroll rules: the row asked for gets centred, and
     // the chip re-aims at whatever is now off screen.
     if (this.pendingJump !== null) {
       const row = this.pendingJump
       this.pendingJump = null
       this.centerRow(this.rowEls.get(row) ?? null)
+      this.flashRow(row)
       // A jump is the reader naming a row, which may be in the middle of the
       // log. Whatever that position is, that is where they are now.
       this.pinFromPosition()
@@ -3403,6 +3441,85 @@ export class App {
     this.render()
   }
 
+  /** The header's pointer to the pictures. A session can hold hundreds of
+   *  images and the transcript says nothing about it: each one hides inside a
+   *  tool card that looks like every other card. So the count rides in the
+   *  header, and tapping it walks the window to the nearest one. */
+  private syncImageChip(items: TranscriptItem[]): void {
+    const chip = this.imageJump
+    const count = imageRowIndices(items).length
+    if (count === 0) {
+      // A pointer to nothing is worse than no pointer.
+      chip.hidden = true
+      return
+    }
+    chip.textContent = imageChipLabel(count)
+    // The words live in the accessible name, not the label: at phone width the
+    // header has no room for them, and they were what ellipsised the stamp.
+    chip.title = imageChipTitle(count)
+    chip.setAttribute("aria-label", imageChipTitle(count))
+    chip.hidden = false
+  }
+
+  /** Widen the window to cover the nearest image, then centre it. Same shape
+   *  as `jumpToCompaction`: the row may be outside the drawn window, so the
+   *  window moves first and the scroll follows in the same render. */
+  private jumpToImage(): void {
+    const items = this.lastItems
+    const images = imageRowIndices(items)
+    if (images.length === 0) return
+    const anchor = this.viewportAnchorIndex(items)
+    // Already looking at one? Then the next tap owes the reader a DIFFERENT
+    // picture, not another centring of this one.
+    const cycle = images.some((i) => this.onScreen(items[i]!.row))
+    const target = pickImageTarget(images, anchor, cycle)
+    if (target === null) return
+    const count = Math.max(INITIAL_WINDOW, this.window?.count ?? INITIAL_WINDOW)
+    const start = Math.max(
+      0,
+      Math.min(
+        target - Math.floor(count / 2),
+        Math.max(0, items.length - count),
+      ),
+    )
+    this.window = { start, count }
+    this.jumpWindow = { start, count }
+    this.pendingJump = items[target]!.row
+    this.pendingFlash = items[target]!.row
+    this.render()
+  }
+
+  /** Index (in the full item list) of the drawn row nearest the middle of the
+   *  scroll box — "where the reader is", which is what "nearest image" is
+   *  measured from. */
+  private viewportAnchorIndex(items: TranscriptItem[]): number {
+    const box = this.transcript.getBoundingClientRect()
+    const mid = box.top + box.height / 2
+    let best = this.window?.start ?? 0
+    let bestDistance = Number.POSITIVE_INFINITY
+    for (let i = 0; i < items.length; i++) {
+      const node = this.rowEls.get(items[i]!.row)
+      if (!node || !node.isConnected) continue
+      const rect = node.getBoundingClientRect()
+      const distance = Math.abs(rect.top + rect.height / 2 - mid)
+      if (distance < bestDistance) {
+        bestDistance = distance
+        best = i
+      }
+    }
+    return best
+  }
+
+  /** Mark the row a jump landed on, briefly. A centred row can still be the
+   *  wrong row if the reader was not watching the move. */
+  private flashRow(row: string): void {
+    const target = this.pendingFlash === row ? this.rowEls.get(row) : null
+    this.pendingFlash = null
+    if (!target) return
+    target.classList.add("flash")
+    setTimeout(() => target.classList.remove("flash"), 1200)
+  }
+
   /** Centre a row inside the transcript's own scroll box. `scrollIntoView` is
    *  the obvious call and the wrong one: it scrolls every scrollable ANCESTOR
    *  too, which can move the page and the drawer under the reader. */
@@ -3593,6 +3710,15 @@ export class App {
       const body = el("div", "collapsed")
       details.append(body)
       node.append(details)
+      // Images get a host OUTSIDE the fold, as a sibling of the `details`.
+      // Built into the card body instead, the link exists but is never
+      // reachable: a tool card starts collapsed, `.collapsed` is `display:
+      // none` until `details[open]`, and the reader sees
+      // "TOOL · READ · file · ok" with no way to open the picture. Measured on
+      // a phone that way — one link in the DOM, a 0×0 box, nothing to tap.
+      // A picture is the result of the call, not one more line of its output,
+      // so it stays visible whether or not the reader expands the card.
+      node.append(el("div", "image-strip"))
     } else if (item.kind === "compaction") {
       // Just the caption, centred — the app shows no "compaction" header here.
       // The fold carries the wording (it is corpus-compared against the app's),
@@ -3737,28 +3863,273 @@ export class App {
     }
     const body = node.querySelector<HTMLElement>(".collapsed")
     if (!body) return
+    this.syncImageCount(node, item)
     const want = renderToolBody(item)
     if (body.dataset.sig !== want.sig) {
       body.dataset.sig = want.sig
       body.replaceChildren(...want.nodes)
-      this.syncImages(body, item)
+    }
+    // Not inside the sig check: the strip is outside the fold (see buildItem),
+    // and an image arriving must show up even on a card whose text output did
+    // not change. `syncImages` is incremental — it appends the links it has
+    // not drawn yet — so running it every patch costs nothing when there is
+    // nothing to add.
+    const strip = node.querySelector<HTMLElement>(".image-strip")
+    if (strip) this.syncImages(strip, item)
+  }
+
+  /** A count on the card's own summary line: `TOOL · READ · file · ▣ 1 · ok`.
+   *  The strip below the summary is only visible once the reader is already at
+   *  the card, which is too late to help them FIND it. This is the part that
+   *  reads while skimming. */
+  private syncImageCount(node: HTMLElement, item: TranscriptItem): void {
+    const count = imageLinks(item).length
+    const chip = node.querySelector<HTMLElement>(".image-count")
+    if (count === 0) {
+      chip?.remove()
+      return
+    }
+    const state = node.querySelector<HTMLElement>(".state")
+    if (!chip && state?.parentElement) {
+      const added = el("span", "image-count")
+      state.parentElement.insertBefore(added, state)
+      added.textContent = `▣ ${count}`
+      return
+    }
+    if (chip) chip.textContent = `▣ ${count}`
+  }
+
+  /** Draw a row's images as LINKS (design: image references) — one per image,
+   *  whether the bytes are already in hand (a live row) or were kept back by
+   *  the machine (a replayed row). The transcript never carries the payload, so
+   *  a session with thirty pictures replays as thirty short links instead of
+   *  thirty base64 blobs, and a picture costs its size only when a reader
+   *  actually asks for it. That is what keeps a phone on a tailnet link
+   *  scrolling smoothly through a session full of screenshots.
+   *
+   *  Added incrementally, as before: a live row gaining an attachment must not
+   *  rebuild the row, and the fold caps how many a row carries. */
+  private syncImages(host: HTMLElement, item: TranscriptItem): void {
+    const links = imageLinks(item)
+    const drawn = host.querySelectorAll(".image-link").length
+    for (let i = drawn; i < links.length; i++)
+      host.append(this.imageLink(links[i]!, item))
+  }
+
+  private imageLink(link: ImageLink, item: TranscriptItem): HTMLElement {
+    const anchor = el("a", "image-link")
+    anchor.href = "#"
+    // Name the picture by the file the tool named, when it named one —
+    // "screenshot.png · 201 KB" is a thing a reader recognises; "image/png"
+    // is not. The path is a LABEL only: the bytes are addressed by content
+    // hash, because the file may be gone by the time the link is clicked.
+    const path = item.args
+      ? pathArg(item.args as Record<string, unknown>)
+      : undefined
+    const thumb = el("img", "image-thumb")
+    thumb.alt = ""
+    thumb.decoding = "async"
+    anchor.append(
+      thumb,
+      el("span", "image-name", path ?? link.mime),
+      el("span", "image-size", formatBytes(link.bytes)),
+      el("span", "image-open", "view"),
+    )
+    anchor.title = `${link.mime} — tap to view`
+    anchor.addEventListener("click", (event) => {
+      event.preventDefault()
+      void this.showImage(link)
+    })
+    this.observeThumb(thumb, link)
+    return anchor
+  }
+
+  /** Fill a thumbnail only once it scrolls into view.
+   *
+   *  The handle exists so a screenshot-heavy session does not drag every
+   *  picture down a tailnet link; an eager `<img>` per row would undo exactly
+   *  that. So the cost is proportional to what the reader actually looks at:
+   *  one fetch per picture per page (the blob cache), started a little before
+   *  the row is on screen so it is usually there when it lands. A row that is
+   *  never scrolled to never costs anything. */
+  private observeThumb(img: HTMLImageElement, link: ImageLink): void {
+    this.thumbLinks.set(img, link)
+    if (typeof IntersectionObserver !== "function") {
+      // No observer (an old engine): fill it now rather than never.
+      void this.fillThumb(img, link)
+      return
+    }
+    this.thumbObserver ??= new IntersectionObserver(
+      (entries, observer) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          const target = entry.target as HTMLImageElement
+          observer.unobserve(target)
+          const link = this.thumbLinks.get(target)
+          if (link) void this.fillThumb(target, link)
+        }
+      },
+      // The transcript is the scroll box, so the observer must be rooted in it
+      // — the viewport never scrolls and every row would look off-screen.
+      { root: this.transcript, rootMargin: "240px" },
+    )
+    this.thumbObserver.observe(img)
+  }
+
+  private async fillThumb(
+    img: HTMLImageElement,
+    link: ImageLink,
+  ): Promise<void> {
+    const url = await this.imageUrlFor(link)
+    if (!url) {
+      // Leave the slot empty rather than drawing a broken-image glyph: the row
+      // still names the picture and still opens.
+      img.classList.add("missing")
+      return
+    }
+    img.src = url
+    img.classList.add("ready")
+    // Progressive enhancement: once the bytes are in hand the row IS a link to
+    // them. The click handler still opens the viewer and prevents this, but if
+    // that path ever fails the tap is a plain navigation the browser handles
+    // itself. "Nothing happened" is the one outcome this row must never have —
+    // a phone tap that produces no feedback is indistinguishable from a dead
+    // control, and that is exactly what it read as.
+    const anchor = img.closest<HTMLAnchorElement>(".image-link")
+    if (anchor && anchor.href !== url) {
+      anchor.href = url
+      anchor.target = "_blank"
+      anchor.rel = "noopener"
     }
   }
 
-  /** Draw the image blocks pi rides inline (base64 in the content array). Added
-   *  incrementally so a live row gaining an attachment does not rebuild the row,
-   *  and never re-added: the fold caps how many a row carries. */
-  private syncImages(host: HTMLElement, item: TranscriptItem): void {
-    const parts = item.imageParts ?? []
-    const drawn = host.querySelectorAll("img.attachment").length
-    for (let i = drawn; i < parts.length; i++) {
-      const part = parts[i]!
-      const img = el("img", "attachment")
-      img.src = `data:${part.mime};base64,${part.data}`
-      img.loading = "lazy"
-      img.alt = `image from ${item.tool ?? item.kind}`
-      host.append(img)
+  /** The blob URL for one row's image, built at most once per row (handles
+   *  share one URL per ref across the whole page). */
+  private async imageUrlFor(link: ImageLink): Promise<string | undefined> {
+    if (link.url) return link.url
+    try {
+      if (link.ref) {
+        const cached = this.imageUrls.get(link.ref)
+        if (cached) {
+          link.url = cached
+          return cached
+        }
+        if (!this.client) return undefined
+        const image = await this.imageBytes(link.ref)
+        if (!image?.data) return undefined
+        const url = URL.createObjectURL(
+          new Blob([bytesFromBase64(image.data)], { type: image.mime }),
+        )
+        this.imageUrls.set(link.ref, url)
+        link.url = url
+        return url
+      }
+      if (!link.data) return undefined
+      const url = URL.createObjectURL(
+        new Blob([bytesFromBase64(link.data)], { type: link.mime }),
+      )
+      link.url = url
+      return url
+    } catch {
+      // A dropped connection is retryable: the row stays, the next tap asks
+      // again. Caching the failure would leave the picture dead for the rest
+      // of the page's life.
+      return undefined
     }
+  }
+
+  /** Show one image in the in-page viewer.
+   *
+   *  The dialog opens BEFORE the bytes are fetched: a tap that answers with
+   *  nothing for a second reads as a dead control, which is exactly what this
+   *  path replaced. The bytes then land in it, and a real anchor offers the
+   *  tab to anyone who wants one. */
+  private async showImage(link: ImageLink): Promise<void> {
+    let viewer: HTMLDialogElement | undefined
+    try {
+      viewer = this.ensureViewer()
+      const img = viewer.querySelector<HTMLImageElement>(".viewer-img")
+      const caption = viewer.querySelector<HTMLElement>(".viewer-caption")
+      const open = viewer.querySelector<HTMLAnchorElement>(".viewer-open")
+      img?.removeAttribute("src")
+      open?.removeAttribute("href")
+      if (caption)
+        caption.textContent = `${link.mime} · ${formatBytes(link.bytes)}`
+      img?.classList.add("loading")
+      viewer.showModal()
+      const url = await this.imageUrlFor(link)
+      if (!url) {
+        viewer.close()
+        this.toast(
+          link.ref
+            ? "that image is no longer in the session log"
+            : "the bytes for that image never arrived",
+        )
+        return
+      }
+      img?.classList.remove("loading")
+      if (img) img.src = url
+      if (open) open.href = url
+    } catch (err) {
+      // A viewer that fails silently is the bug this whole path replaced: the
+      // reader tapped and the screen said nothing back. Name the failure.
+      if (viewer?.open) viewer.close()
+      this.toast(`could not open that image: ${describeError(err)}`)
+    }
+  }
+
+  /** Build the viewer dialog once. Light-dismiss and Escape follow the drawer:
+   *  a modal <dialog> gives Escape and focus restore for free. */
+  private ensureViewer(): HTMLDialogElement {
+    if (this.viewer) return this.viewer
+    const viewer = el("dialog", "image-viewer") as HTMLDialogElement
+    viewer.setAttribute("aria-label", "Image")
+    const bar = el("div", "viewer-bar")
+    bar.append(
+      el("span", "viewer-caption"),
+      (() => {
+        const a = el("a", "viewer-open", "open in tab")
+        a.target = "_blank"
+        a.rel = "noopener"
+        a.title = "open the bytes in a browser tab"
+        return a
+      })(),
+      (() => {
+        const b = el("button", "viewer-close", "close")
+        b.type = "button"
+        b.addEventListener("click", () => viewer.close())
+        return b
+      })(),
+    )
+    const img = el("img", "viewer-img")
+    img.alt = "image from the session"
+    viewer.append(bar, img)
+    viewer.addEventListener("click", (event: MouseEvent) => {
+      if (event.target === viewer) viewer.close()
+    })
+    document.body.append(viewer)
+    this.viewer = viewer
+    return viewer
+  }
+
+  /** The bytes behind one handle, fetched at most once per ref (design: image
+   *  references). */
+  private imageBytes(
+    ref: string,
+  ): Promise<{ data: string; mime: string } | undefined> {
+    const started = this.imageFetches.get(ref)
+    if (started) return started
+    const client = this.client
+    if (!client) return Promise.resolve(undefined)
+    const pending = client.getImage(ref).catch((err: unknown) => {
+      // Do not cache a failure. A dropped connection is retryable, and a
+      // poisoned promise would leave the link dead for the rest of the page's
+      // life — worse than the missing image it stands for.
+      this.imageFetches.delete(ref)
+      throw err
+    })
+    this.imageFetches.set(ref, pending)
+    return pending
   }
 
   private renderPanels(
@@ -4116,6 +4487,54 @@ export class App {
  *  report as prose — rather than dumping whatever text came back. The face came
  *  from the tool's declared result spec (src/tool-faces.ts), so "it is a diff"
  *  is a fact about the result, not a guess from its shape. */
+/** One image on a row, however it reached us (design: image references).
+ *  A live row carries `data`; a replayed row carries `ref`. The view treats
+ *  them the same, so a row does not change appearance because the tab was
+ *  reloaded. */
+interface ImageLink {
+  mime: string
+  bytes: number
+  data?: string
+  ref?: string
+  /** Blob URL once this row's bytes are in hand. Held on the link so the
+   *  thumbnail and the viewer share one copy, and so an inline row (whose
+   *  bytes arrived on the live plane) does not build a fresh object URL every
+   *  time the reader taps it. */
+  url?: string
+}
+
+function imageLinks(item: TranscriptItem): ImageLink[] {
+  const out: ImageLink[] = []
+  for (const part of item.imageParts ?? [])
+    out.push({
+      mime: part.mime,
+      bytes: base64Bytes(part.data),
+      data: part.data,
+    })
+  for (const ref of item.imageRefs ?? [])
+    out.push({ mime: ref.mime, bytes: ref.bytes, ref: ref.ref })
+  return out
+}
+
+/** Decoded size of a base64 string, without decoding it. */
+function base64Bytes(base64: string): number {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding)
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function bytesFromBase64(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64)
+  const out = new Uint8Array(new ArrayBuffer(binary.length))
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+  return out
+}
+
 function renderToolBody(item: TranscriptItem): { sig: string; nodes: Node[] } {
   const face = item.face
   const nodes: Node[] = []
@@ -4127,6 +4546,7 @@ function renderToolBody(item: TranscriptItem): { sig: string; nodes: Node[] } {
     item.hunks?.length ?? 0,
     item.notices?.length ?? 0,
     item.imageParts?.length ?? 0,
+    item.imageRefs?.length ?? 0,
   ].join("|")
 
   // Notices (bash truncation, read continuation, a search hitting its limit)

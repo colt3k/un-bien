@@ -461,7 +461,9 @@ function scriptCalls(details: unknown): ScriptCall[] | undefined {
   return out
 }
 
-function pathArg(args: Frame): string | undefined {
+/** The file a tool call named, if it named one. Exported for the view: an
+ *  image link reads better as `screenshot.png · 201 KB` than as a mime type. */
+export function pathArg(args: Frame): string | undefined {
   for (const key of ["path", "file_path"])
     if (typeof args[key] === "string") return args[key] as string
   return undefined

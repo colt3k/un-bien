@@ -559,7 +559,12 @@ export class SessionClient {
         try {
           data = await this.request<{ entries?: unknown[]; leafId?: string }>(
             "get_entries",
-            cursor ? { since: cursor } : {},
+            // Ask for image HANDLES, not payloads (design: image references).
+            // An image's base64 is the heaviest thing in the log and it used to
+            // ride EVERY page, to EVERY device, for the life of the session —
+            // a 200 KB photo is ~163k characters re-read on every reload. The
+            // bytes come back only when the reader clicks the link.
+            cursor ? { since: cursor, imageRefs: true } : { imageRefs: true },
             opts.timeoutMs,
           )
           break
@@ -592,6 +597,31 @@ export class SessionClient {
       ...(error === undefined ? {} : { error }),
       ...(timedOut === undefined ? {} : { timedOut }),
     }
+  }
+
+  /** Fetch the bytes behind one image handle (design: image references).
+   *
+   *  Called on a click, never during a replay — that is the whole point: the
+   *  transcript stays light and the picture costs what it costs only when
+   *  someone actually asks for it. Rejects with the machine's own words
+   *  (`get_image: no such image (…)`) when the session log no longer holds it,
+   *  which the caller shows rather than swallowing.
+   *
+   *  A longer timeout than a page: this is one multi-hundred-KB payload over
+   *  whatever link the reader is on, and a reader who clicked is a reader
+   *  willing to wait a moment for it. */
+  async getImage(
+    ref: string,
+  ): Promise<{ data: string; mime: string } | undefined> {
+    return this.request<{ data?: string; mime?: string }>(
+      "get_image",
+      { ref },
+      30_000,
+    ).then((data) =>
+      data && typeof data.data === "string" && typeof data.mime === "string"
+        ? { data: data.data, mime: data.mime }
+        : undefined,
+    )
   }
 
   /** Issue a pi rpc verb and await its correlated `response`. */

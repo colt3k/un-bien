@@ -17,6 +17,7 @@ import type { EnvelopeMessage } from "@geohar/un-bien/client"
 import { EntryTree, type PathPlan } from "./derive.js"
 import {
   identify,
+  imageRefsFromContent,
   imagesFromContent,
   joinedText,
   stableHash,
@@ -58,6 +59,10 @@ export interface TranscriptItem {
    *  stays the COUNT; the payloads live here because the wire puts base64 inline
    *  and there is nothing else to fetch. Capped per row — see `MAX_IMAGE_PARTS`. */
   imageParts?: { data: string; mime: string }[]
+  /** Image HANDLES, for a row whose bytes the machine kept back (design: image
+   *  references). A cold replay carries these; a live row carries `imageParts`.
+   *  The view draws the same link either way — see `App.syncImages`. */
+  imageRefs?: { ref: string; mime: string; bytes: number }[]
   toolCallId?: string
   /** The call's args and canonical `{content, details?}` result, kept so the
    *  face can be re-resolved when either arrives late (a replayed toolCall block
@@ -638,12 +643,7 @@ export class TranscriptReducer {
         const result = canonicalToolResult(rpc.result) as Frame | undefined
         if (!card.hunks && Array.isArray(env.aux?.hunks))
           card.hunks = env.aux?.hunks as unknown[]
-        card.images = countImages(result?.content)
-        if (card.images > 0)
-          card.imageParts = imagesFromContent(result?.content).slice(
-            0,
-            MAX_IMAGE_PARTS,
-          )
+        applyImageFields(card, result?.content)
         this.applyToolView(card, rpc.isError === true ? "failed" : "ok", result)
         break
       }
@@ -996,10 +996,7 @@ export class TranscriptReducer {
    *  Port of `applyRPCMessageEnd` + the match loop in `birthEntry`. */
   /** Copy the image payloads onto a row, capped, so the view can draw them. */
   private attachImages(item: TranscriptItem, content: unknown): void {
-    const parts = imagesFromContent(content)
-    item.images = parts.length
-    if (parts.length === 0) return
-    item.imageParts = parts.slice(0, MAX_IMAGE_PARTS)
+    applyImageFields(item, content)
   }
 
   private applyMessageEnd(message: Frame | null, entryId?: string): void {
@@ -1071,7 +1068,11 @@ export class TranscriptReducer {
 
     const content = blocksOf(message)
     const calls = content.filter((block) => block.type === "toolCall")
-    const images = imagesFromContent(message.content).length
+    // BOTH shapes count (design: image references). Counting only inline blocks
+    // here makes a handle-only entry look like "no prose and no image", and the
+    // guard below then births NOTHING — the picture would simply not exist on
+    // screen after a reload.
+    const images = countImages(message.content)
     const text = joinedText(message.content)
 
     if (entryId !== undefined) {
@@ -1178,12 +1179,7 @@ export class TranscriptReducer {
   private finishTool(toolCallId: string, message: Frame): void {
     const card = this.toolsById.get(toolCallId)
     if (!card) return
-    card.images = countImages(message.content)
-    if (card.images > 0)
-      card.imageParts = imagesFromContent(message.content).slice(
-        0,
-        MAX_IMAGE_PARTS,
-      )
+    applyImageFields(card, message.content)
     // pi's canonical result shape, so replay resolves the SAME face the live
     // `tool_execution_end` produced.
     this.applyToolView(card, message.isError === true ? "failed" : "ok", {
@@ -1687,11 +1683,26 @@ function blocksFor(result: Frame | null, hunks: unknown): string[] {
   if (content.some((block) => block.type === "code" || Boolean(block.language)))
     blocks.push("code")
   if (content.some((block) => block.type === "image")) blocks.push("image")
+  if (content.some((block) => block.type === "image_ref")) blocks.push("image")
   return blocks
 }
 
 function countImages(content: unknown): number {
   if (!Array.isArray(content)) return 0
-  return (content as ContentBlock[]).filter((block) => block.type === "image")
-    .length
+  return (content as ContentBlock[]).filter(
+    (block) => block.type === "image" || block.type === "image_ref",
+  ).length
+}
+
+/** Put a row's images on it, whichever shape they arrived in (design: image
+ *  references). A live row carries inline payloads (`imageParts`); a replayed
+ *  row carries handles (`imageRefs`) when the client asked the machine for
+ *  them. ONE helper for all three call sites, because a row that reads the two
+ *  shapes differently is a row that changes when you reload the tab. */
+function applyImageFields(item: TranscriptItem, content: unknown): void {
+  const parts = imagesFromContent(content)
+  const refs = imageRefsFromContent(content)
+  item.images = parts.length + refs.length
+  if (parts.length > 0) item.imageParts = parts.slice(0, MAX_IMAGE_PARTS)
+  if (refs.length > 0) item.imageRefs = refs.slice(0, MAX_IMAGE_PARTS)
 }

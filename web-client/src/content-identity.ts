@@ -73,6 +73,15 @@ export function contentSignature(content: unknown): string {
             return `c:${str(block.id)}:${str(block.name)}`
           case "image":
             return `i:${str(block.mimeType)}`
+          // A stripped image (design: image references) must sign EXACTLY like
+          // the inline block it replaces. Identity is `hash(role|timestamp|
+          // contentSignature)`, so a different token here gives the same
+          // message a different id on replay — the live row and its replayed
+          // row stop matching, and one of them is swallowed. That is the
+          // failure this file's header exists to warn about. The payload is
+          // already outside the signature; the handle joins it by mime only.
+          case "image_ref":
+            return `i:${str(block.mime)}`
           default:
             return str(block.type)
         }
@@ -115,6 +124,30 @@ export function imagesFromContent(
     const data = str(block.data)
     const mime = str(block.mimeType)
     if (data && mime) out.push({ data, mime })
+  }
+  return out
+}
+
+/**
+ * Image HANDLES (`{type:"image_ref", ref, mime, bytes}`) from a message
+ * `content` — what a machine sends when the client asked for `imageRefs`
+ * (design: image references). The bytes are fetched on demand with `get_image`.
+ */
+export function imageRefsFromContent(
+  content: unknown,
+): { ref: string; mime: string; bytes: number }[] {
+  if (!Array.isArray(content)) return []
+  const out: { ref: string; mime: string; bytes: number }[] = []
+  for (const raw of content) {
+    const block = asFrame(raw)
+    if (!block || str(block.type) !== "image_ref") continue
+    const ref = str(block.ref)
+    const mime = str(block.mime)
+    const bytes =
+      typeof block.bytes === "number" && Number.isFinite(block.bytes)
+        ? block.bytes
+        : 0
+    if (ref && mime) out.push({ ref, mime, bytes })
   }
   return out
 }
