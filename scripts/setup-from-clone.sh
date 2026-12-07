@@ -399,6 +399,8 @@ doctor() {
     note "tailnet up. TLS is a deployment choice, not a setup step:"
     note "  $ROOT/scripts/https.sh status   what is served now, and the URLs to paste"
     note "  $ROOT/scripts/https.sh on       https page :443, wss relay :3443"
+    note "  $ROOT/scripts/web-service.sh install  keep the page up across reboots"
+    note "                                  (serve fronts it, but does not start it)"
   else
     note "no tailnet — plain http on the LAN is a supported setup (docs/from-clone.md §6)"
   fi
@@ -521,6 +523,8 @@ if [[ "$TAILNET" == 1 ]]; then
   echo "   On a tailnet, https is one command (deliberately not run for you):"
   echo "       scripts/https.sh on        # https page :443, wss relay :3443"
   echo "       scripts/https.sh status    # the exact URLs to paste"
+  echo "       scripts/web-service.sh install   # the page survives a reboot (serve"
+  echo "                                        # fronts :$serve_port, it does not start it)"
   echo "   Until then the page is http://…:$serve_port, and QR pairing is a photo"
   echo "   upload — the camera API only exists on a secure page."
 fi

@@ -15,7 +15,7 @@ phone, which is why this works from behind a normal home router.
 
 | Piece             | Process                      | Listens on                   | Started by                             |
 | ----------------- | ---------------------------- | ---------------------------- | -------------------------------------- |
-| The page          | Vite (`dev` or `preview`)    | `:5173` dev, `:4173` preview | `web-client/scripts/start.sh`          |
+| The page          | Vite (`dev` or `preview`)    | `:5173` dev, `:4173` preview | `web-client/scripts/start.sh`, or `scripts/web-service.sh` to keep it up |
 | The relay         | `unbien-relay` (Rust)        | `:3000` on `0.0.0.0`         | an OS service (launchd / systemd-user) |
 | The machine end   | `pi` + the un-bien extension | **nothing** — outbound only  | you, in a terminal                     |
 | The launcher      | `unbien-launcher`            | **nothing** — outbound only  | an OS service                          |
@@ -190,7 +190,7 @@ page that came back **empty**.
 | ------ | ------------------------ | ---------------------- | -------------------------------------------------------------- |
 | `3000` | `unbien-relay`           | inbound to the machine | `UNBIEN_RELAY_PORT`. Bound to `0.0.0.0` by default             |
 | `3443` | tailscale serve → relay  | TLS front              | **must match** `RELAY_TLS_PORT` in `web-client/src/framing.ts` |
-| `4173` | Vite preview             | inbound                | the phone path                                                 |
+| `4173` | Vite preview             | inbound                | the phone path; `scripts/web-service.sh` keeps it up            |
 | `5173` | Vite dev                 | inbound                | HMR; `strictPort`                                              |
 | `443`  | tailscale serve → `4173` | TLS front              | an `https` page                                                |
 | `5174` | tailscale serve → `5173` | TLS front              | only with `https.sh on --dev`                                  |
@@ -368,6 +368,41 @@ every device already on the tailnet trusts — no warning page, no CA to install
 phone. On iOS a self-signed cert means a profile install plus the Certificate Trust
 Settings toggle nobody finds, which is why `mkcert` + a `socat` front is the
 off-tailnet fallback rather than the default.
+
+### The page has to be running, and a dead one looks like a broken phone
+
+`tailscale serve` fronts `:4173`, but nothing starts Vite. Start it by hand and the
+URL works until the process dies — a reboot, a logout, a `kill` — and then the
+tablet shows something that looks like a client bug:
+
+> Opening `https://<node>.ts.net/` on an iPad downloads **`document.txt`**.
+
+That is not the app failing to build. With nothing on `:4173`, serve answers `502`
+with an empty body and **no `Content-Type`**; WebKit will not render a response
+that is not HTML, so it hands the body to QuickLook as a file, and with no filename
+in the URL it names that file `document.txt`. Chrome on Android prints the same
+response inline, so one dead process reads as "fine on Android, broken on the
+iPad". The same shape covers a mistyped path (Vite's preview 404 is
+`res.statusCode = 404; res.end()`: no type, no body) and opening the relay's front
+`:3443` (a `400 text/plain`). Every iOS browser is WebKit, so iOS Chrome downloads
+it too.
+
+Two answers, both in the repo:
+
+```sh
+scripts/web-service.sh install   # launchd/systemd-user: up at boot, restarted when killed
+scripts/web-service.sh status    # running? which build? answering with HTML? supervised?
+web-client/scripts/build-swap.sh # rebuild without blanking a live dist/
+```
+
+`status` checks the thing that actually matters — `GET /` returning `200` **and**
+`text/html` — rather than "is the port open", because an open port serving an empty
+502 is precisely the failure. It also flags a page being served by a process nobody
+supervises, which is the state that produced the paragraph above. And the preview
+server now renders an HTML page for a navigation to a missing path, naming the
+build it is serving; module and `fetch` requests still get Vite's honest bodiless
+404, because HTML pretending to be JS is the `Unexpected token '<'` trap
+`appType: "mpa"` exists to avoid (`web-client/vite.config.ts`).
 
 ---
 

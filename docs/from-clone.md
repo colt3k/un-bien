@@ -414,6 +414,15 @@ pointer when it sees a tailnet and leaves the decision to you, because writing
 ./scripts/https.sh off     # removes exactly what `on` added — never `serve reset`
 ```
 
+serve points `:443` at the page but does not start Vite, so pair it with the page
+service or the URL dies at the next reboot — and a phone reports that as a
+downloaded `document.txt`, not as a server being down:
+
+```sh
+./scripts/web-service.sh install   # the page as a user service (launchd/systemd-user)
+./scripts/web-service.sh status
+```
+
 Why this rather than Vite holding a certificate: `tailscale serve` uses the node's
 own `.ts.net` certificate, which every device already on the tailnet trusts — no
 warning page, no CA profile on a phone. Vite *can* hold a key

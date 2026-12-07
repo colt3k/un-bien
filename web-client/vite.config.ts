@@ -2,6 +2,10 @@
 import { defineConfig } from "vitest/config"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import {
+  buildHeaderMiddleware,
+  errorPageMiddleware,
+} from "./scripts/preview-error-page.js"
 
 /**
  * The web client does NOT re-implement the wire. It imports
@@ -26,6 +30,11 @@ import { fileURLToPath } from "node:url"
  */
 const shim = (name: string): string =>
   fileURLToPath(new URL(`./src/shims/${name}`, import.meta.url))
+
+/** The served directory. A symlink maintained by scripts/build-swap.sh, which
+ *  is why "which build is live?" is answered by resolving it, not by a build
+ *  env var that may not match what is on disk any more. */
+const DIST = fileURLToPath(new URL("./dist", import.meta.url))
 
 /**
  * Opt-in TLS, for the fallback path only (`scripts/https.sh mkcert`).
@@ -122,6 +131,36 @@ export default defineConfig({
           }
           next()
         })
+      },
+    },
+    {
+      // AN ERROR THE TABLET CAN READ, INSTEAD OF ONE IT DOWNLOADS.
+      // Vite's preview ends an unmatched request with `statusCode = 404;
+      // res.end()` — no Content-Type, no body. WebKit (iOS Safari, and every
+      // other iOS browser, all of them WebKit) refuses to render a non-HTML
+      // response and hands it to QuickLook as a file; with no filename in the
+      // URL it calls that file `document.txt`. Chrome on Android prints the
+      // same response inline, which is why one broken deployment looked like
+      // "fine on Android, downloads a text file on the iPad".
+      //
+      // So: navigation-shaped requests get a real HTML page (naming the build
+      // being served); module and fetch requests keep vite's honest bodiless
+      // 404, because turning those into HTML is exactly the
+      // `SyntaxError: Unexpected token '<'` trap the `appType: "mpa"` note
+      // above exists to prevent. See scripts/preview-error-page.ts for the
+      // whole story, including the part this CANNOT fix: a request that never
+      // reaches this process (preview down → tailscale's own empty 502) still
+      // arrives as a document. That is scripts/web-service.sh's problem.
+      name: "unbien-error-pages",
+      configurePreviewServer(server) {
+        server.middlewares.use(buildHeaderMiddleware(DIST))
+        // Registered from the RETURNED post hook, not here, so the res.end wrap
+        // lands after vite's compression middleware instead of underneath it.
+        // See scripts/preview-error-page.ts — "ORDERING IS THE WHOLE
+        // IMPLEMENTATION".
+        return () => {
+          server.middlewares.use(errorPageMiddleware(DIST))
+        }
       },
     },
   ],

@@ -134,7 +134,11 @@ doctor() {
     ok ":${DEV_PORT} free for dev"
   fi
   if listening "$PREVIEW_PORT"; then
-    warn ":${PREVIEW_PORT} is busy (pid $(listener_pid "$PREVIEW_PORT"))"
+    if web_service_loaded; then
+      ok ":${PREVIEW_PORT} is up, supervised by launchd ($WEB_LABEL, pid $(listener_pid "$PREVIEW_PORT"))"
+    else
+      warn ":${PREVIEW_PORT} is busy (pid $(listener_pid "$PREVIEW_PORT")) — unsupervised: a reboot takes the page down, and a phone then downloads document.txt instead of loading it (see $ROOT/scripts/web-service.sh)"
+    fi
   else
     ok ":${PREVIEW_PORT} free for preview"
   fi
@@ -151,6 +155,16 @@ doctor() {
 already_running() { # port
   if listening "$1"; then
     say "Already running on :$1 (pid $(listener_pid "$1")) — open http://localhost:$1"
+    if [[ "$MODE" == "preview" ]] && web_service_loaded; then
+      # The service owns this port. Telling someone to `start.sh stop` here is
+      # actively wrong: that kills the process, launchd's KeepAlive starts
+      # another one, and they conclude the tool is broken.
+      say "This one is the supervised page service (com.georgeharker.unbien.web)."
+      say "Rebuild without restarting:  scripts/build-swap.sh    then refresh the tab"
+      say "Restart the service:         $ROOT/scripts/web-service.sh restart"
+      say "Stop it for real:            $ROOT/scripts/web-service.sh stop"
+      exit 0
+    fi
     if [[ "$MODE" == "preview" ]]; then
       # Do NOT restart to pick up a new build. `vite preview` resolves the dist
       # SYMLINK per request, so scripts/build-swap.sh is picked up by the server
@@ -176,6 +190,17 @@ already_running() { # port
 # fight a deliberate stop. bootstrap loads the job; kickstart starts/restarts it.
 RELAY_LABEL="com.georgeharker.unbien.relay"
 RELAY_PLIST="$HOME/Library/LaunchAgents/$RELAY_LABEL.plist"
+
+# The page service (scripts/web-service.sh) owns the preview port when it is
+# installed. It is KeepAlive=always, so killing its process is not a stop —
+# launchd spawns another one within ~10s — which is why both `stop` and
+# `already_running` have to know it exists rather than treating :4173 as "just a
+# process this checkout started".
+WEB_LABEL="com.georgeharker.unbien.web"
+web_service_loaded() {
+  command -v launchctl >/dev/null 2>&1 &&
+    launchctl print "gui/$(id -u)/$WEB_LABEL" >/dev/null 2>&1
+}
 
 relay_loaded() { launchctl print "gui/$(id -u)/$RELAY_LABEL" >/dev/null 2>&1; }
 relay_up_cmd()   {
@@ -249,9 +274,18 @@ case "$MODE" in
     ;;
   stop)
     stopped=0
+    skipped=0
     for port in "$DEV_PORT" "$PREVIEW_PORT"; do
       if listening "$port"; then
         pid="$(listener_pid "$port")"
+        if [[ "$port" == "$PREVIEW_PORT" ]] && web_service_loaded; then
+          warn ":${port} is the supervised page service — killing pid ${pid} does"
+          warn "  not stop it, launchd starts another within ~10s. Use:"
+          warn "    $ROOT/scripts/web-service.sh stop      (stops and stays stopped)"
+          warn "    $ROOT/scripts/web-service.sh restart"
+          skipped=1
+          continue
+        fi
         # Only kill what this checkout started: a listener whose CWD is this repo.
         # Matching on the process name alone once killed an unrelated dev server
         # that happened to be a node process on the same port.
@@ -265,7 +299,8 @@ case "$MODE" in
         fi
       fi
     done
-    [[ "$stopped" == 0 ]] && say "nothing to stop on :${DEV_PORT} / :${PREVIEW_PORT}"
+    [[ "$stopped" == 0 && "$skipped" == 0 ]] &&
+      say "nothing to stop on :${DEV_PORT} / :${PREVIEW_PORT}"
     ;;
   -h|--help|help)
     sed -n '2,12p' "${BASH_SOURCE[0]}"

@@ -169,6 +169,17 @@ every device already on the tailnet trusts: no warning page, no CA to install on
 phone. Vite holds no key and the relay never learns TLS — termination is the edge's
 job.
 
+**And the page has to be running.** serve points `:443` at `:4173` but does not start
+Vite. With nothing listening there the URL still answers, as a `502` with no body and
+no `Content-Type` — and WebKit, refusing to render non-HTML, hands that to the tablet
+as a downloaded `document.txt` rather than an error page. So an unstarted (or
+rebooted-away) preview looks like a broken phone. Install it as a user service:
+
+```sh
+./scripts/web-service.sh install   # up at boot, restarted when killed
+./scripts/web-service.sh status    # running? serving HTML? supervised?
+```
+
 **The one thing to know:** an `https` page cannot open a `ws://` socket, so the
 client defaults the relay box to **`wss://<host>:3443`** rather than `:3000`. That
 number lives in two places that must agree — `scripts/https.sh` and
