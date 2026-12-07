@@ -38,6 +38,7 @@ import {
   _deliverImageUserMessage,
   type ImagePipelineDeps,
 } from "./received_images.js"
+import { hasTextAttachments } from "./received_files.js"
 
 /**
  * Structural mirror of index.ts's local `ClientUserMessage` (the
@@ -53,17 +54,21 @@ type WakeAgentResult = SubmitResult
  * The `user_message` shape the image pipeline takes, built from a bare
  * `steer`/`follow_up` frame (which carries text + images but no id).
  */
-function imageMessage(
+/** Build the `user_message` a bare `steer`/`follow_up` with attachments becomes,
+ *  so both verbs feed the same pipeline as a `prompt` that carries them. */
+function attachmentMessage(
   text: string,
   images: NonNullable<ClientUserMessage["images"]>,
   id: string | undefined,
   deps: RpcHandlersDeps,
+  files?: ClientUserMessage["files"],
 ): ClientUserMessage {
   return {
     type: "user_message",
     id: id ?? deps.rootState().turnId ?? String(Date.now()),
     text,
     images,
+    ...(files && files.length > 0 ? { files } : {}),
   }
 }
 
@@ -148,11 +153,16 @@ export function createRpcHandlers(
         id: opts.id ?? deps.rootState().turnId ?? String(Date.now()),
         text: message,
         images: opts.images as ClientUserMessage["images"],
+        files: opts.files as ClientUserMessage["files"],
       }
-      // Image path mirrors the stock handler (SDK handoff WITH images + echo).
-      // The client's verb is passed through: a `followUp` image message must
-      // QUEUE behind the turn, not interrupt it.
-      if (msg.images && msg.images.length > 0) {
+      // Attachment path mirrors the stock handler (SDK handoff WITH content +
+      // echo). The client's verb is passed through: a `followUp` message carrying
+      // an image or a file must QUEUE behind the turn, not interrupt it.
+      //
+      // Files take this path for the same structural reason images do: pi's bare
+      // `steer`/`follow_up` verbs are separate rpc commands whose params carry no
+      // content, so anything with an attachment rides `prompt`.
+      if ((msg.images?.length ?? 0) > 0 || hasTextAttachments(msg)) {
         await _deliverImageUserMessage(
           deps.imageDeps,
           sender,
@@ -186,16 +196,17 @@ export function createRpcHandlers(
       }
     },
     steer: async (message, opts) => {
-      // Images on a bare `steer` go through the SAME pipeline as a `prompt`
-      // with images (TUI preview, SDK handoff as multimodal content, the error
-      // frame when the agent refuses). Dropping them here would be a silent
-      // loss: the dispatcher already forwards `frame.images` to this handler.
+      // Attachments on a bare `steer` go through the SAME pipeline as a `prompt`
+      // that carries them (TUI preview, SDK handoff as content, the error frame
+      // when the agent refuses). Dropping them here would be a silent loss: the
+      // dispatcher already forwards `frame.images` and `frame.files` here.
       const images = opts.images as ClientUserMessage["images"]
-      if (images && images.length > 0) {
+      const files = opts.files as ClientUserMessage["files"]
+      if ((images?.length ?? 0) > 0 || (files?.length ?? 0) > 0) {
         await _deliverImageUserMessage(
           deps.imageDeps,
           sender,
-          imageMessage(message, images, opts.id, deps),
+          attachmentMessage(message, images ?? [], opts.id, deps, files),
           true,
           "steer",
         )
@@ -206,7 +217,8 @@ export function createRpcHandlers(
     },
     followUp: async (message, opts) => {
       const images = opts.images as ClientUserMessage["images"]
-      if (images && images.length > 0) {
+      const files = opts.files as ClientUserMessage["files"]
+      if ((images?.length ?? 0) > 0 || (files?.length ?? 0) > 0) {
         // `shouldSteer` mirrors the prompt handler's rule (requested steer OR a
         // busy room): a follow-up sent while a turn runs belongs to THAT turn,
         // so it must not seed the turn id — the id that seeds is what the
@@ -214,7 +226,7 @@ export function createRpcHandlers(
         await _deliverImageUserMessage(
           deps.imageDeps,
           sender,
-          imageMessage(message, images, opts.id, deps),
+          attachmentMessage(message, images ?? [], opts.id, deps, files),
           deps.session?.streaming === true,
           "followUp",
         )

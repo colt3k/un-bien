@@ -186,17 +186,25 @@ export function rpcResponse(
 export interface RpcCommandHandlers {
   prompt(
     message: string,
-    opts: { id?: string; images?: unknown; streamingBehavior?: string },
+    opts: {
+      id?: string
+      images?: unknown
+      files?: unknown
+      streamingBehavior?: string
+    },
   ): Promise<void>
   /** Optional: does the session's command registry know this slash token
    *  (extension command / skill / prompt template)? Implemented by
    *  createRpcHandlers via pi.getCommands(). Absent => unknown tokens PASS
    *  to pi (status-quo behavior, no refusal). */
   isKnownSlash?(token: string): boolean
-  steer(message: string, opts: { images?: unknown; id?: string }): Promise<void>
+  steer(
+    message: string,
+    opts: { images?: unknown; files?: unknown; id?: string },
+  ): Promise<void>
   followUp(
     message: string,
-    opts: { images?: unknown; id?: string },
+    opts: { images?: unknown; files?: unknown; id?: string },
   ): Promise<void>
   abort(): Promise<void>
   /** Switch the live model; resolves to the wire Model object for the response. */
@@ -464,6 +472,7 @@ export async function dispatchRpcCommand(
         await handlers.prompt(text, {
           id,
           images: frame.images,
+          files: frame.files,
           streamingBehavior:
             typeof frame.streamingBehavior === "string"
               ? frame.streamingBehavior
@@ -474,12 +483,14 @@ export async function dispatchRpcCommand(
       case "steer":
         await handlers.steer(str(frame.message), {
           images: frame.images,
+          files: frame.files,
           id,
         })
         return rpcResponse("steer", id, { success: true })
       case "follow_up":
         await handlers.followUp(str(frame.message), {
           images: frame.images,
+          files: frame.files,
           id,
         })
         return rpcResponse("follow_up", id, { success: true })

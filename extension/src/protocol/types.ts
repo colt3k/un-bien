@@ -174,6 +174,10 @@ export type ClientMessage =
       id: string
       text: string
       images?: WireImage[]
+      // Text-file attachments, the other half of "attach something from a
+      // phone". Omitted when there are none, so an old client's messages are
+      // byte-identical to what they were before this field existed.
+      files?: WireFile[]
       streaming_behavior?: StreamingBehavior
     }
   | { type: "queued_message_set"; id: string; text: string }
@@ -252,6 +256,28 @@ export interface WireImage {
   data: string
   /** MIME type, e.g. `"image/jpeg"`. Maps to the SDK's `mimeType`. */
   mime: string
+}
+
+/**
+ * One text-file attachment on a `user_message`, as the web client sends it.
+ *
+ * `text` carries the characters (the client has already read and capped them);
+ * `bytes` is the SOURCE size, which is what the model is told, so a trimmed copy
+ * cannot be mistaken for the whole file. `storage` is the machine's decision, not
+ * the client's — it defaults to inline and switches to saving + path under
+ * `UNBIEN_TEXT_ATTACH_MODE=reference`; see `session/received_files.ts`.
+ */
+export interface WireFile {
+  /** Display name, and the identity the agent quotes back. Never used to build a
+   *  path: a saved copy is named from the message id, because a filename is
+   *  attacker-supplied text from someone else's phone. */
+  name: string
+  mime?: string
+  bytes: number
+  text?: string
+  storage?: "inline" | "file"
+  truncated?: boolean
+  path?: string
 }
 
 export type Usage = { input_tokens: number; output_tokens: number }
@@ -366,6 +392,9 @@ export type ServerMessage =
       id: string
       text: string
       images?: WireImage[]
+      // Echoed for the same reason as `images`: a second device showing the
+      // room should not show a message whose attachment vanished.
+      files?: WireFile[]
       streaming_behavior?: StreamingBehavior
     }
   | {

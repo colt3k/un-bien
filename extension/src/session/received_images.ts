@@ -39,6 +39,7 @@ import {
   _renderablePngPathFromImage,
   _decodeImagePayload,
 } from "../image_codec.js"
+import { textAttachmentBlocks } from "./received_files.js"
 
 /** Custom-message type for the metadata-only TUI preview (un-bien namespace). */
 const UNBIEN_RECEIVED_IMAGE_TYPE = "un-bien:received-image"
@@ -343,16 +344,23 @@ export function _isReceivedImageContextMessage(message: unknown): boolean {
 }
 
 export function _contentFromUserMessage(msg: ClientUserMessage): SubmitContent {
-  return msg.images && msg.images.length > 0
-    ? [
-        ...msg.images.map((img) => ({
-          type: "image" as const,
-          data: img.data,
-          mimeType: img.mime,
-        })),
-        { type: "text" as const, text: msg.text },
-      ]
-    : msg.text
+  const images = msg.images ?? []
+  // Files become TEXT blocks, not a new content type: pi's blocks are text and
+  // image, and the model reads a file the same way it reads a pasted one. Order
+  // is images, files, then the user's own text — so the question they were asked
+  // is the last thing in front of the model, not the first thing it has to skip
+  // past 200 lines of log.
+  const files = textAttachmentBlocks(msg)
+  if (images.length === 0 && files.length === 0) return msg.text
+  return [
+    ...images.map((img) => ({
+      type: "image" as const,
+      data: img.data,
+      mimeType: img.mime,
+    })),
+    ...files.map((text) => ({ type: "text" as const, text })),
+    { type: "text" as const, text: msg.text },
+  ]
 }
 
 export async function _deliverImageUserMessage(
