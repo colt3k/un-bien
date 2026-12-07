@@ -16,6 +16,8 @@
  * rejects a decoded image over 10 MB; the relay caps an envelope at 16 MB).
  */
 
+import type { WireFile } from "./file-attach.js"
+
 /** One inline attachment, exactly as the wire wants it: STANDARD base64, padded
  *  (DESIGN §10.1). The machine's `_isStrictBase64` refuses a url-safe alphabet
  *  outright, so this is not a detail to "modernise" later. */
@@ -170,33 +172,55 @@ export function attachmentRoom(
  *
  * An image with NO text is a real message — pi takes a prompt whose text is
  * empty as long as it carries image blocks, and "here, look at this" is the
- * commonest thing a phone sends.
+ * commonest thing a phone sends. Same for a file: "read this" with no comment is
+ * the message, and forcing someone to type a sentence before they can hand over
+ * a log is friction with no payoff.
  *
- * A slash command with an image is refused rather than sent: the extension
- * intercepts pi's built-in slashes before the image is ever handed over
+ * A slash command with an attachment is refused rather than sent: the extension
+ * intercepts pi's built-in slashes before the content is ever handed over
  * (`interceptTuiBuiltInSlash`), and pi runs a registered extension command and
- * drops the image on the floor. Silently losing the photo is worse than saying
- * the command cannot carry one.
+ * drops the payload on the floor. Silently losing the photo or the file is worse
+ * than saying the command cannot carry one.
+ *
+ * `files` is only ever counted here, never inspected: this gate decides about
+ * the MESSAGE, and the rules about which files may ride along live in
+ * `file-attach.ts`, where they can be tested without a composer.
  */
 export type SendGate =
-  | { kind: "send"; text: string; images: WireImage[] }
+  | { kind: "send"; text: string; images: WireImage[]; files: WireFile[] }
   | { kind: "empty" }
-  | { kind: "slash-with-image"; command: string }
+  | {
+      kind: "slash-with-attachment"
+      command: string
+      /** Wording for the toast, so one sentence covers both payload kinds. */
+      carries: string
+    }
 
-export function sendGate(text: string, images: readonly WireImage[]): SendGate {
+export function sendGate(
+  text: string,
+  images: readonly WireImage[],
+  files: readonly WireFile[] = [],
+): SendGate {
   const trimmed = text.trim()
-  if (images.length === 0) {
+  const carries =
+    images.length > 0 && files.length > 0
+      ? "an image and a file"
+      : images.length > 0
+        ? "an image"
+        : "a file"
+  if (images.length === 0 && files.length === 0) {
     return trimmed
-      ? { kind: "send", text: trimmed, images: [] }
+      ? { kind: "send", text: trimmed, images: [], files: [] }
       : { kind: "empty" }
   }
   if (trimmed.startsWith("/")) {
     return {
-      kind: "slash-with-image",
+      kind: "slash-with-attachment",
       command: trimmed.split(/\s/)[0] ?? trimmed,
+      carries,
     }
   }
-  return { kind: "send", text: trimmed, images: [...images] }
+  return { kind: "send", text: trimmed, images: [...images], files: [...files] }
 }
 
 /** One line under a thumbnail: what is being sent, and what it cost to get. */

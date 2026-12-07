@@ -195,6 +195,7 @@ describe("sendGate", () => {
       kind: "send",
       text: "explain this",
       images: [],
+      files: [],
     })
   })
 
@@ -204,6 +205,17 @@ describe("sendGate", () => {
       kind: "send",
       text: "",
       images: [img],
+      files: [],
+    })
+  })
+
+  it("sends a file with NO text — 'read this' is a message too", () => {
+    const file = { name: "build.log", bytes: 12, text: "…" }
+    expect(sendGate("", [], [file])).toEqual({
+      kind: "send",
+      text: "",
+      images: [],
+      files: [file],
     })
   })
 
@@ -218,7 +230,22 @@ describe("sendGate", () => {
     const gate = sendGate("/compact focus on the tests", [
       { data: "QUJD", mime: "image/png" },
     ])
-    expect(gate).toEqual({ kind: "slash-with-image", command: "/compact" })
+    expect(gate).toEqual({
+      kind: "slash-with-attachment",
+      command: "/compact",
+      carries: "an image",
+    })
+  })
+
+  it("names both payload kinds when a slash command carries both", () => {
+    const gate = sendGate(
+      "/compact",
+      [{ data: "QUJD", mime: "image/png" }],
+      [{ name: "a.log", bytes: 1 }],
+    )
+    expect(gate.kind === "slash-with-attachment" && gate.carries).toBe(
+      "an image and a file",
+    )
   })
 
   it("does not mistake a message that merely contains a slash for a command", () => {

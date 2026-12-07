@@ -29,7 +29,11 @@
           <!-- Which bundle this page is running. A phone on a cached build and a
                machine without the feature look the same on screen; this is the
                one line that tells them apart without a rebuild. -->
-          <div id="buildStamp" class="build" title="client build this page is running"></div>
+          <div
+            id="buildStamp"
+            class="build"
+            title="client build this page is running"
+          ></div>
         </div>
         <!-- The compaction marker is a centred caption in the middle of the log,
              and the turn it just enabled buries it under new rows within
@@ -45,12 +49,7 @@
              one. Each image hides inside a tool card that looks like every
              other card; without a count the transcript never says pictures
              exist at all. -->
-        <button
-          id="imageJump"
-          class="image-jump"
-          type="button"
-          hidden
-        ></button>
+        <button id="imageJump" class="image-jump" type="button" hidden></button>
         <!-- Re-read this session's history. A slow link can bring back part of
              the transcript, or none of it, while the protocol half of the sync
              finished happily — this is the way out that does not involve
@@ -375,11 +374,22 @@
         <button
           id="attachBtn"
           class="icon"
-          title="attach an image — from your photos or the camera"
+          title="attach an image or a text file — from your photos or the camera"
         >
           📎
         </button>
-        <input id="attachFile" type="file" accept="image/*" multiple hidden />
+        <!-- One input for both payload kinds. `accept` is a FILTER, not a
+             decision: the composer still classifies every pick (src/file-send.ts)
+             because a phone hands `application/octet-stream` for half the text
+             formats on this list, and a type you cannot trust cannot be the
+             gate. -->
+        <input
+          id="attachFile"
+          type="file"
+          accept="image/*,.txt,.md,.markdown,.log,.csv,.tsv,.json,.jsonc,.yaml,.yml,.toml,.ini,.conf,.env,.xml,.html,.css,.scss,.js,.mjs,.jsx,.ts,.tsx,.vue,.svelte,.py,.rb,.go,.rs,.java,.kt,.swift,.c,.h,.cpp,.cs,.php,.lua,.sql,.sh,.bash,.zsh,.ps1,.diff,.patch,.tex,.tf,.proto,.graphql"
+          multiple
+          hidden
+        />
         <button id="queueBtn" class="icon" title="queue for after this turn">
           ⏱
         </button>

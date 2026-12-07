@@ -32,7 +32,12 @@ import {
   type TranscriptItem,
 } from "./reducer.js"
 import { pathArg } from "./tool-faces.js"
-import { imageChipLabel, imageChipTitle, imageRowIndices, pickImageTarget } from "./image-jump.js"
+import {
+  imageChipLabel,
+  imageChipTitle,
+  imageRowIndices,
+  pickImageTarget,
+} from "./image-jump.js"
 import { deviceIdentity, devicePublicKey } from "./identity.js"
 import {
   MARKDOWN_BUDGET,
@@ -99,6 +104,21 @@ import {
   sendGate,
 } from "./image-attach.js"
 import { type Attachment, prepareAttachment } from "./image-send.js"
+import {
+  deviceLimits,
+  fileCaption,
+  fileFailureMessage,
+  fileRoom,
+  fileRoomMessage,
+  isAttachableTextFile,
+  type TextLimits,
+  type WireFile,
+} from "./file-attach.js"
+import {
+  isImageFile,
+  prepareTextFile,
+  type TextAttachment,
+} from "./file-send.js"
 import { tokenize } from "./highlight.js"
 import {
   dirChoices,
@@ -576,6 +596,14 @@ export class App {
    *  they are the composer's own state, not part of the transcript, and the
    *  fold has no idea what to do with a message that has not been sent. */
   private attachments: Attachment[] = []
+  /** Staged TEXT files, kept apart from `attachments` rather than merged into
+   *  it: an image carries bytes that go through a canvas ladder, a text file
+   *  carries characters, and their chips render differently. They share the
+   *  strip and the send, which is where a reader expects them to meet. */
+  private stagedFiles: TextAttachment[] = []
+  /** The per-device budget, resolved once at construction (query string >
+   *  stored setting > defaults) — see `resolveLimits`. */
+  private textLimits: TextLimits = deviceLimits()
   /** Blob URLs for images already fetched by handle (design: image
    *  references). Keyed by ref, so a second click on the same picture costs
    *  nothing. Bounded by clicks rather than by session size, and the page
@@ -1264,7 +1292,10 @@ export class App {
       // Reset it so picking the SAME file twice is a pick, not a no-op — the
       // usual case when the first attempt failed to decode.
       this.attachFile.value = ""
-      void this.stageImages(picked)
+      // One button, two kinds. The split happens here rather than in the
+      // picker's `accept` because the composer has to keep them apart anyway:
+      // images go through the canvas ladder, text files get read as text.
+      void this.stagePicked(picked)
     })
     this.stopBtn.addEventListener("click", () => this.client?.abort())
     this.endBtn.addEventListener("click", () => this.onEndSessionClick())
@@ -4306,6 +4337,58 @@ export class App {
     }
   }
 
+  /** Route a picker's payload to the two staging paths. Anything the image
+   *  gate recognises goes to `stageImages` even if it would also pass the text
+   *  gate — `photo.png` is a picture, and a PNG that arrives with no MIME type
+   *  is still a PNG. */
+  private async stagePicked(picked: File[]): Promise<void> {
+    if (picked.length === 0) return
+    const images = picked.filter(isImageFile)
+    const attachable = picked.filter(
+      (f) => !isImageFile(f) && isAttachableTextFile(f),
+    )
+    const refused = picked.filter(
+      (f) => !isImageFile(f) && !isAttachableTextFile(f),
+    )
+    if (refused.length > 0) {
+      const named = refused.map((f) => f.type || f.name).filter(Boolean)
+      this.toast(
+        `cannot attach that file${named.length ? ` (${named.join(", ")})` : ""} — text files only: .txt, .md, .log, .json, source`,
+      )
+    }
+    await Promise.all([this.stageImages(images), this.stageFiles(attachable)])
+  }
+
+  /** Stage picked text files. Deliberately NOT a byte-reading pass: the budget
+   *  is checked against `file.size` first so a 200 MB log never gets read into
+   *  memory just to be refused, and `prepareTextFile` then re-checks against
+   *  the bytes it actually read (Android reports `size: 0` for some content
+   *  URIs, so the cheap check is a fast path, never the answer). */
+  private async stageFiles(files: File[]): Promise<void> {
+    if (files.length === 0) return
+    for (const file of files) {
+      const room = fileRoom(
+        this.stagedFiles,
+        { bytes: file.size },
+        this.textLimits,
+      )
+      if (!room.ok) {
+        this.toast(fileRoomMessage(room, this.textLimits))
+        continue
+      }
+      this.attaching += 1
+      this.renderAttachStrip()
+      try {
+        this.stagedFiles.push(await prepareTextFile(file, this.textLimits))
+      } catch (err) {
+        this.toast(fileFailureMessage(err, file.name, this.textLimits))
+      } finally {
+        this.attaching -= 1
+        this.renderAttachStrip()
+      }
+    }
+  }
+
   /** Paint the strip: one chip per staged image, each removable, plus a
    *  "reading" chip while a decode is in flight. */
   private renderAttachStrip(): void {
@@ -4344,6 +4427,32 @@ export class App {
       chip.append(remove)
       strip.append(chip)
     })
+    this.stagedFiles.forEach((file, index) => {
+      const chip = el("div", "attach-chip file")
+      chip.append(el("span", "attach-kind", "TXT"))
+      chip.append(
+        el(
+          "span",
+          "attach-meta",
+          fileCaption({
+            name: file.wire.name,
+            bytes: file.bytes,
+            ...(file.inline ? {} : { saved: true }),
+          }),
+        ),
+      )
+      const remove = el("button", "attach-remove")
+      remove.type = "button"
+      remove.textContent = "×"
+      remove.title = "remove this file"
+      remove.setAttribute("aria-label", "remove this file")
+      remove.addEventListener("click", () => {
+        this.stagedFiles.splice(index, 1)
+        this.renderAttachStrip()
+      })
+      chip.append(remove)
+      strip.append(chip)
+    })
     if (this.attaching > 0) {
       const busy = el("div", "attach-chip reading")
       busy.append(
@@ -4357,12 +4466,16 @@ export class App {
       )
       strip.append(busy)
     }
-    strip.hidden = this.attachments.length === 0 && this.attaching === 0
+    strip.hidden =
+      this.attachments.length === 0 &&
+      this.stagedFiles.length === 0 &&
+      this.attaching === 0
   }
 
   /** Put the staged images down — the room changed, or the message went out. */
   private clearAttachments(): void {
     this.attachments = []
+    this.stagedFiles = []
     this.attaching = 0
     this.renderAttachStrip()
   }
@@ -4372,14 +4485,15 @@ export class App {
     const gate = sendGate(
       text,
       this.attachments.map((a) => a.wire),
+      this.stagedFiles.map((f) => f.wire),
     )
-    if (gate.kind === "slash-with-image") {
-      // Sent anyway, the machine would run the command and lose the photo: the
-      // extension intercepts pi's built-in slashes before any image is handed
-      // over, and pi executes a registered command and returns without the
-      // content blocks. Say so instead of eating the attachment.
+    if (gate.kind === "slash-with-attachment") {
+      // Sent anyway, the machine would run the command and lose the payload: the
+      // extension intercepts pi's built-in slashes before any attachment is
+      // handed over, and pi executes a registered command and returns without
+      // the content blocks. Say so instead of eating the attachment.
       this.toast(
-        `${gate.command} runs on the machine and cannot carry an image — send the command on its own`,
+        `${gate.command} runs on the machine and cannot carry ${gate.carries} — send the command on its own`,
       )
       return
     }
@@ -4399,10 +4513,11 @@ export class App {
     // has always sent every message that way; matching it here means the photo
     // arrives instead of being dropped.
     const images = gate.images
-    if (images.length > 0) {
+    const files = gate.files
+    if (images.length > 0 || files.length > 0) {
       const behavior =
         mode === "queue" ? "followUp" : this.busy ? "steer" : undefined
-      this.client.prompt(gate.text, images, behavior)
+      this.client.prompt(gate.text, images, behavior, files)
     } else if (mode === "queue") this.client.queue(gate.text)
     else if (this.busy) this.client.steer(gate.text)
     else this.client.prompt(gate.text)

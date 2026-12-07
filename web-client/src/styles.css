@@ -1303,6 +1303,30 @@ details[open] > .collapsed {
   justify-content: center;
   color: var(--muted);
 }
+/* A text file has no thumbnail, so its chip leads with what it IS. The badge
+   keeps a mixed strip scannable: at 96px a filename alone does not tell you
+   whether the next chip is a photo or a log. */
+.attach-chip.file {
+  min-width: 96px;
+  justify-content: center;
+  gap: 4px;
+}
+.attach-kind {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+/* Filenames, not dimensions: mono, and allowed to break anywhere, because a
+   40-character log name is normal and a clipped one is a lie about what is
+   being sent. */
+.attach-chip.file .attach-meta {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
 .attach-thumb {
   display: block;
   width: 72px;

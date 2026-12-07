@@ -110,6 +110,30 @@ scripts/https.sh off       # remove exactly what `on` added (never `serve reset`
 scripts/https.sh mkcert    # fallback off the tailnet: local CA cert + socat relay front
 ```
 
+**The edge fronts the page; it does not start it.** `scripts/https.sh on` points
+`:443` at `:4173`, and if nothing is listening there the URL still answers — with a
+`502` that has no body and no `Content-Type`. WebKit refuses to render a non-HTML
+response and downloads it instead, naming it `document.txt` because the URL has no
+filename in it. So the iPad does not report "server down"; it hands you a text file,
+while Android Chrome prints the error in the tab. Same-looking bug, same cause: a
+mistyped path (Vite's preview 404 has no content type either) or opening `:3443`, the
+relay's front, which answers `400 text/plain`.
+
+```sh
+scripts/web-service.sh install   # keep the page up: launchd / systemd-user
+scripts/web-service.sh status    # running? which build? serving HTML? supervised?
+```
+
+`status` asserts `200` **and** `text/html` rather than "port open" — an open port
+answering an empty 502 is exactly the failure being chased. It also calls out a page
+served by an unsupervised process (up now, gone after the next reboot). The preview
+server renders a real HTML page for a navigation to a missing path, naming the build
+it serves; module and `fetch` requests still get the honest bodiless 404, because
+HTML posing as JS is the `Unexpected token '<'` trap `appType: "mpa"` above avoids.
+See `web-client/scripts/preview-error-page.ts` — including why that middleware has to
+register in the hook's _post_ position, which is what made it work from curl and do
+nothing through `tailscale serve`.
+
 **Why `tailscale serve` and not a self-signed cert.** serve terminates TLS with
 the node's own `.ts.net` certificate, which every device already on the tailnet
 trusts: no warning page, no CA to install and then _fully trust_ on each phone.
@@ -249,6 +273,91 @@ so the jsQR loop is needed regardless) fed frame by frame, auto-submitting on
 the first hit — the token lives 60 seconds (`TOKEN_TTL_MS` in
 `extension/src/pairing/qr.ts`), which is a scan-in-the-room timeout, not a
 paste-off-a-screen one.
+
+## Attaching files: images and text
+
+One 📎, two payload kinds, and the two ends of the path disagree on purpose.
+
+**Images** (`png`, `jpg`, `webp`, `gif`) are resized and re-encoded on the phone
+before they leave it, because the base64 is written into pi's session log and
+replayed to every device forever. `image-attach.ts` owns the decisions, the
+canvas ladder and the failure sentences; `image-send.ts` is the thin layer that
+touches pixels.
+
+**Text files** are read as text and framed into the message:
+
+```text
+<attached-file name="config.yaml" bytes="1842">
+…
+</attached-file>
+```
+
+Why the name sits inside the wrapper: without it the agent cannot say _which_
+file it is quoting once the content runs to forty lines. Why it is not a
+triple-backtick fence: a file that contains one (very likely in a repo's own
+markdown) would close the block early and hand the remainder of the file to the
+model as narration. Filenames are escaped, including `<` and `>` — a file named
+`</attached-file>` is legal on macOS and Linux, and unescaped it closes the
+wrapper around its own content.
+
+**Which files.** `text/*` and the structured text types, **or** a known text
+extension, **or** nothing at all plus a clean byte sniff — because Android's
+picker hands `application/octet-stream` for half of these and `.log` often
+arrives with no type at all. A type you cannot trust cannot be the gate, so a
+NUL byte, a crowd of control characters, or invalid UTF-8 is refused whatever the
+extension claims. That is what catches the rename-a-PDF-to-`.txt`, and it is why
+the non-ASCII test exists too: a high-byte rate test would reject every
+French-language log file.
+
+### Two budgets, because they are two different questions
+
+**May this be sent at all** is a bytes question. **Does its text go into the
+context, or a path to it** is a tokens question. Conflating them is what makes an
+attachment limit feel arbitrary — 1.1 MB of image is cheap, 200 KiB of text is
+not — so they are separate numbers:
+
+|                                  | Default       | Asks                     |
+| -------------------------------- | ------------- | ------------------------ |
+| `maxSendKiB` / `maxSendTotalKiB` | 4 MiB / 8 MiB | may this leave the phone |
+| `maxInlineKiB`                   | 96 KiB        | is this worth pasting    |
+
+A 3 MB log therefore **sends**, and arrives as a saved path plus a twenty-line
+preview rather than 3 MB of pasted text. That is the same shape pi gives its own
+oversized tool output — `bash` truncates and keeps a `full_output_path`, codemode
+spills to a temp file and returns the path — so the agent pages through it with
+`read` instead of learning a new convention, and the phone gets the thing it
+structurally cannot do itself: ask for more later.
+
+The chip says `(saved)` before you send. "Pasted inline" and "saved where the
+agent can read it" are different messages, and finding out afterwards feels like
+a silent downgrade. The machine owns the real decision
+(`UNBIEN_TEXT_ATTACH_MODE`, default `auto`; `docs/env-vars.md`) — this side is a
+preference and a caption, because a browser is not entitled to decide what
+someone else's context window holds.
+
+Over the **send** ceiling is a refusal, and the toast names the knob. Over the
+inline budget is never a refusal: the file still goes, as a path.
+
+The knobs are query string → `localStorage` → defaults
+(`?maxsendkib=8192&maxsendtotalkib=12288&maxinlinekib=32&maxfiles=6`), the URL
+winning because it is the deliberate per-load choice. Send knobs are clamped
+below the relay's 16 MiB envelope so an over-ambitious setting fails here rather
+than in transit; `maxinlinekib` is clamped to 256 KiB however it is set, because
+that budget is spent from the model's context window.
+
+**What is deliberately refused rather than handled.** Over the send ceiling →
+refused, with the knob in the sentence — not silently truncated on the phone, not
+quietly written somewhere the model may never look. A slash command with an
+attachment → refused, because the extension intercepts pi's built-in slashes
+before any content is handed over and the payload would vanish. Both refusals
+exist so a lost payload is loud instead of polite.
+
+**Not built, deliberately: a real upload path.** Today the bytes ride inside the
+message and `reference` mode governs only what the model sees. A separate upload
+endpoint returning a handle is the right answer once files must exceed the relay
+envelope, retries get expensive, or a file has to outlive the temp dir — and it
+needs a lifetime policy and auth on a second channel to go with it. The design
+and the trigger conditions are in `docs/env-vars.md` § "Later, if it is needed".
 
 ## What was verified end to end (Chrome + real relay + the double)
 

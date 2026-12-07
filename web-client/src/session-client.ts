@@ -15,6 +15,7 @@ import {
 } from "./framing.js"
 import { nextAllowVersion } from "./store.js"
 import type { WireImage } from "./image-attach.js"
+import type { WireFile } from "./file-attach.js"
 
 /**
  * The owner end of an un-bien session channel, for a browser.
@@ -674,10 +675,17 @@ export class SessionClient {
    *  verbs are separate commands, and the one that carries image blocks is
    *  `prompt`. A message with a photo therefore steers or queues THROUGH this
    *  verb rather than calling `steer()`/`queue()`. */
+  /** `files` rides the same way, as `{name, mime, bytes, text}` objects the
+   *  machine turns into text blocks (`session/received_files.ts`). Same rule as
+   *  `images`: omitted when empty, so a plain message is byte-identical to the
+   *  one sent before attachments existed — the old-extension path stays whole,
+   *  and an older machine that never heard of `files` is not asked to reason
+   *  about an empty field it does not parse. */
   prompt(
     message: string,
     images?: WireImage[],
     behavior?: "steer" | "followUp",
+    files?: WireFile[],
   ): void {
     this.sendEnvelope({
       rpc: {
@@ -685,30 +693,33 @@ export class SessionClient {
         id: correlationId(),
         message,
         ...(images && images.length > 0 ? { images } : {}),
+        ...(files && files.length > 0 ? { files } : {}),
         ...(behavior ? { streamingBehavior: behavior } : {}),
       },
     })
   }
 
-  steer(message: string, images?: WireImage[]): void {
+  steer(message: string, images?: WireImage[], files?: WireFile[]): void {
     this.sendEnvelope({
       rpc: {
         type: "steer",
         id: correlationId(),
         message,
         ...(images && images.length > 0 ? { images } : {}),
+        ...(files && files.length > 0 ? { files } : {}),
       },
     })
   }
 
   /** Queue for after the current turn ends. */
-  queue(message: string, images?: WireImage[]): void {
+  queue(message: string, images?: WireImage[], files?: WireFile[]): void {
     this.sendEnvelope({
       rpc: {
         type: "prompt",
         id: correlationId(),
         message,
         ...(images && images.length > 0 ? { images } : {}),
+        ...(files && files.length > 0 ? { files } : {}),
         streamingBehavior: "followUp",
       },
     })
