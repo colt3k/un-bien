@@ -2,7 +2,7 @@
 
 What actually has to exist, and be configured, for a browser tab to drive a Pi
 session. This is the wiring diagram, not the user guide — for "get it running",
-start with [`INSTALL.md`](../INSTALL.md); for "why the transcript fold looks like
+start with [`RUNBOOK.md`](../RUNBOOK.md) (one screen) or [`INSTALL.md`](../INSTALL.md); for "why the transcript fold looks like
 this", read [`web-client/README.md`](../web-client/README.md).
 
 ---
@@ -23,6 +23,10 @@ phone, which is why this works from behind a normal home router.
 | The client        | a browser tab                | nothing                      | you, on a phone                        |
 
 ![Processes, ports and connections](images/web-topology.svg)
+
+The same territory annotated with the phone's two paths (LAN direct, or
+Tailscale Serve), the state/config roots, and the two inbound listeners:
+![Topology](diagrams/topology.svg)
 
 The one line worth memorising:
 
@@ -122,7 +126,7 @@ it:
 ```
 UNBIEN_RELAY_PORT   default 3000
 UNBIEN_RELAY_BIND   default 0.0.0.0 (all interfaces); accepts a host:port list
-RELAY_MAX_CT_MIB    default 4 — the outer-envelope frame ceiling
+RELAY_MAX_CT_MIB    default 16 — the outer-envelope frame ceiling
 ```
 
 The relay **never learns TLS** — `relay/src/peering.rs` says termination is the
@@ -161,6 +165,10 @@ devoid of your `PATH`.
 ## The order things happen
 
 ![Sequence: connect, pair, attach, drive](images/web-handshake.svg)
+
+One prompt, end to end, with the code that carries it — down through the wire,
+the relay and the extension, back to the phone, and what a reload does to
+pictures: ![The path a prompt travels](diagrams/prompt-path.svg)
 
 Three details in that sequence are the ones that cause real confusion:
 

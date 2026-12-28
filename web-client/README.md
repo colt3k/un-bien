@@ -12,6 +12,10 @@ runs) is imported directly, aliased through Vite so three node-isms don't drag
 
 ## Run it
 
+First time from a clone? **[`../RUNBOOK.md`](../RUNBOOK.md)** is the one-screen
+version: prerequisites → one script → pair → troubleshoot. This section is the
+maintainer's detail.
+
 ```sh
 web-client/scripts/start.sh             # dev server, with the URLs and the relay check
 pnpm -C web-client dev                  # vite dev server, bound to all interfaces

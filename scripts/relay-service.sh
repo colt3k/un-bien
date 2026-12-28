@@ -435,20 +435,52 @@ backup_plist() {
   note "previous plist kept at $(basename "$bak")"
 }
 
+# Spliced with awk, not sed: the env block is multi-line, and a literal
+# newline inside s|a|b| is an error in BSD sed. The systemd renderer below
+# learned this the hard way; the plist renderer didn't — an install with no
+# existing plist to repoint in place died on "unescaped newline inside
+# substitute pattern" and left a zero-byte plist behind (the redirect
+# truncates before sed even parses). Substring-exact replacement, so a path
+# containing & or \ cannot corrupt the result the way a sed replacement
+# string would. The env block travels through the environment, not -v:
+# -v values get escape-processed, and XML should not be.
 render_plist() {
   [[ -f "$TEMPLATE" ]] || { say "!! template missing: $TEMPLATE"; exit 1; }
-  local env_block out="${2:-$PLIST}"
+  local out="${2:-$PLIST}"
+  local env_block
   env_block=$(printf '    <key>UNBIEN_STATE_DIR</key>\n    <string>%s</string>\n    <key>RUST_LOG</key>\n    <string>info</string>' "$STATE_DIR")
-  sed \
-    -e "s|{RELAY_BIN}|$1|g" \
-    -e "s|{PORT}|$PORT|g" \
-    -e "s|{HOME}|$HOME|g" \
-    -e "s|{LOG}|$LOG_PATH|g" \
-    -e "s|{PI_AGENT_DIR}|${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}|g" \
-    -e "s|{SESSION_DIR}|${PI_CODING_AGENT_SESSION_DIR:-}|g" \
-    -e "s|{UNBIEN_ENV_PLIST}|$env_block|g" \
-    "$TEMPLATE" >"$out"
-  [[ "$out" == "$PLIST" ]] && note "plist rendered from extension/service-templates/"
+  UNBIEN_ENV_BLOCK="$env_block" \
+  awk -v bin="$1" -v port="$PORT" -v home="$HOME" -v logpath="$LOG_PATH" \
+      -v agent="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" \
+      -v session="${PI_CODING_AGENT_SESSION_DIR:-}" '
+    function repl(line, tok, val,   i, out) {
+      out = ""
+      while ((i = index(line, tok)) > 0) {
+        out = out substr(line, 1, i - 1) val
+        line = substr(line, i + length(tok))
+      }
+      return out line
+    }
+    {
+      line = $0
+      line = repl(line, "{RELAY_BIN}", bin)
+      line = repl(line, "{PORT}", port)
+      line = repl(line, "{HOME}", home)
+      # logpath, NOT log: `log` is an awk builtin (logarithm) — a variable of
+      # that name collides with it and the render comes out as "-inf", which
+      # plutil happily lints but launchd refuses to exec (EX_CONFIG, empty
+      # log, the RUNBOOK row-10 shape).
+      line = repl(line, "{LOG}", logpath)
+      line = repl(line, "{PI_AGENT_DIR}", agent)
+      line = repl(line, "{SESSION_DIR}", session)
+      line = repl(line, "{UNBIEN_ENV_PLIST}", ENVIRON["UNBIEN_ENV_BLOCK"])
+      print line
+    }' "$TEMPLATE" >"$out"
+  # if/fi, not `&& note`: printing to stdout (the `unit` subcommand) must not
+  # leave a non-zero status behind as the function's last word.
+  if [[ "$out" == "$PLIST" ]]; then
+    note "plist rendered from extension/service-templates/"
+  fi
 }
 
 # systemd equivalent. Rendered with awk, not sed: the env block is multi-line

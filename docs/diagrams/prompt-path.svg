@@ -1,0 +1,256 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 2230" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">
+  <defs>
+    <marker id="arrowReq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0969da"/>
+    </marker>
+    <marker id="arrowRes" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1a7f37"/>
+    </marker>
+    <marker id="arrowAgent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8250df"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1300" height="2230" fill="#ffffff"/>
+  <text x="28" y="32" font-size="18" font-weight="700" fill="#1f2328">un-bien — the path a prompt travels</text>
+  <text x="28" y="52" font-size="12" fill="#57606a">Steps 1–7: the request going down · 8–15: the answer coming back — then what a reload does. Assumes paired + attached; the way in is docs/images/web-handshake.svg.</text>
+
+  <!-- ======================= LANE HEADERS (half A) ======================= -->
+  <rect x="28" y="64" width="272" height="52" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="164" y="86" text-anchor="middle" font-weight="700" fill="#0969da">PHONE</text>
+  <text x="164" y="104" text-anchor="middle" font-size="11" fill="#1f2328">browser tab · web-client (TS)</text>
+
+  <rect x="310" y="64" width="208" height="52" rx="8" fill="#f6f8fa" stroke="#57606a" stroke-width="1.5"/>
+  <text x="414" y="86" text-anchor="middle" font-weight="700" fill="#1f2328">TRANSPORT</text>
+  <text x="414" y="104" text-anchor="middle" font-size="11" fill="#57606a">ws://:3000 · wss://:3443 (serve)</text>
+
+  <rect x="528" y="64" width="380" height="52" rx="8" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+  <text x="718" y="86" text-anchor="middle" font-weight="700" fill="#9a6700">RELAY — the dumb pipe</text>
+  <text x="718" y="104" text-anchor="middle" font-size="11" fill="#57606a">unbien-relay (Rust) · :3000</text>
+
+  <rect x="918" y="64" width="354" height="52" rx="8" fill="#fbefff" stroke="#8250df" stroke-width="1.5"/>
+  <text x="1095" y="86" text-anchor="middle" font-weight="700" fill="#8250df">MACHINE</text>
+  <text x="1095" y="104" text-anchor="middle" font-size="11" fill="#57606a">pi session + @geohar/un-bien extension</text>
+
+  <!-- lane backgrounds half A -->
+  <rect x="28" y="126" width="272" height="912" rx="8" fill="#ddf4ff" opacity="0.28"/>
+  <rect x="310" y="126" width="208" height="912" rx="8" fill="#f6f8fa" opacity="0.7"/>
+  <rect x="528" y="126" width="380" height="912" rx="8" fill="#fff8c5" opacity="0.3"/>
+  <rect x="918" y="126" width="354" height="912" rx="8" fill="#fbefff" opacity="0.35"/>
+
+  <line x1="305" y1="126" x2="305" y2="1038" stroke="#57606a" stroke-width="1" stroke-dasharray="3 4"/>
+  <line x1="523" y1="126" x2="523" y2="1038" stroke="#57606a" stroke-width="1" stroke-dasharray="3 4"/>
+  <line x1="913" y1="126" x2="913" y2="1038" stroke="#8250df" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="913" y="145" text-anchor="middle" font-size="10" font-weight="600" fill="#8250df">process boundary</text>
+
+  <!-- ======================= HALF A : REQUEST ======================= -->
+
+  <!-- 1 -->
+  <rect x="38" y="140" width="252" height="86" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="50" y="159" font-size="12.5" font-weight="600" fill="#0969da">1 · User sends</text>
+  <text x="50" y="174" font-size="11" fill="#24292f">app.ts composer: idle → prompt · mid-turn</text>
+  <text x="50" y="188" font-size="11" fill="#24292f">→ steer · ⏱ → follow-up (queued).</text>
+  <text x="50" y="202" font-size="11" fill="#24292f">Slash commands REFUSE attachments —</text>
+  <text x="50" y="216" font-size="11" fill="#24292f">SendGate toast, not a silent drop.</text>
+
+  <!-- 2 -->
+  <rect x="38" y="242" width="252" height="86" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="50" y="261" font-size="12.5" font-weight="600" fill="#0969da">2 · Attachments prepared</text>
+  <text x="50" y="276" font-size="11" fill="#24292f">image-attach.ts: ≤4 images, ≤1568 px,</text>
+  <text x="50" y="290" font-size="11" fill="#24292f">≤1.5 MB base64, re-encoded in canvas;</text>
+  <text x="50" y="304" font-size="11" fill="#24292f">file-attach.ts: text ≤4 MiB each,</text>
+  <text x="50" y="318" font-size="11" fill="#24292f">≤8 MiB msg — ≤96 KiB inline, else a path.</text>
+
+  <!-- 3 -->
+  <rect x="38" y="344" width="252" height="72" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="50" y="363" font-size="12.5" font-weight="600" fill="#0969da">3 · prompt(message, images, …)</text>
+  <text x="50" y="378" font-size="11" fill="#24292f">session-client.ts → @geohar/un-bien</text>
+  <text x="50" y="392" font-size="11" fill="#24292f">Attachments ALWAYS ride prompt — the one</text>
+  <text x="50" y="406" font-size="11" fill="#24292f">verb whose handler carries content.</text>
+
+  <!-- 4 -->
+  <rect x="320" y="432" width="188" height="128" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="330" y="451" font-size="12.5" font-weight="600" fill="#1f2328">4 · ws:// or wss://</text>
+  <text x="330" y="466" font-size="11" fill="#24292f">http page → ws://host:3000.</text>
+  <text x="330" y="480" font-size="11" fill="#24292f">https page → wss://host:3443 —</text>
+  <text x="330" y="494" font-size="11" fill="#24292f">mixed content blocks ws://</text>
+  <text x="330" y="508" font-size="11" fill="#24292f">from a secure page before any</text>
+  <text x="330" y="522" font-size="11" fill="#24292f">code runs. Device Ed25519 key</text>
+  <text x="330" y="536" font-size="11" fill="#24292f">signs the challenge; relay</text>
+  <text x="330" y="550" font-size="11" fill="#24292f">identity is TOFU-pinned.</text>
+
+  <!-- 5 -->
+  <rect x="538" y="576" width="360" height="86" rx="8" fill="#fff8c5" stroke="#9a6700"/>
+  <text x="550" y="595" font-size="12.5" font-weight="600" fill="#9a6700">5 · Route by (peer, room)</text>
+  <text x="550" y="610" font-size="11" fill="#24292f">Rust pipe: pairing allow-list, mesh state, frame cap</text>
+  <text x="550" y="624" font-size="11" fill="#24292f">RELAY_MAX_CT_MIB (16 MiB default). Never learns TLS;</text>
+  <text x="550" y="638" font-size="11" fill="#24292f">the operator can read routed plaintext — self-host</text>
+  <text x="550" y="652" font-size="11" fill="#24292f">one you trust.</text>
+
+  <!-- 6 -->
+  <rect x="928" y="678" width="334" height="114" rx="8" fill="#fbefff" stroke="#8250df"/>
+  <text x="940" y="697" font-size="12.5" font-weight="600" fill="#8250df">6 · Extension takes the rpc prompt</text>
+  <text x="940" y="712" font-size="11" fill="#24292f">rpc_handlers.ts → received_images.ts: mime whitelist</text>
+  <text x="940" y="726" font-size="11" fill="#24292f">png/jpg/webp/gif, ≤10 MiB decoded, strict padded</text>
+  <text x="940" y="740" font-size="11" fill="#24292f">base64 (data URIs out); 0600 cache copy + PNG</text>
+  <text x="940" y="754" font-size="11" fill="#24292f">preview for the TUI. received_files.ts: inline ≤</text>
+  <text x="940" y="768" font-size="11" fill="#24292f">maxInlineKiB, else 0600 file + its path.</text>
+
+  <!-- 7 -->
+  <rect x="928" y="808" width="334" height="100" rx="8" fill="#fbefff" stroke="#8250df"/>
+  <text x="940" y="827" font-size="12.5" font-weight="600" fill="#8250df">7 · pi runs the turn</text>
+  <text x="940" y="842" font-size="11" fill="#24292f">The model call carries the image blocks;</text>
+  <text x="940" y="856" font-size="11" fill="#24292f">streamingBehavior steer/followUp applies.</text>
+  <text x="940" y="870" font-size="11" fill="#24292f">Session JSONL is the durable record — the</text>
+  <text x="940" y="884" font-size="11" fill="#24292f">answer lands there whether or not any</text>
+  <text x="940" y="898" font-size="11" fill="#24292f">device is watching.</text>
+
+  <!-- warning -->
+  <rect x="928" y="924" width="334" height="86" rx="8" fill="#fff8c5" stroke="#9a6700"/>
+  <text x="940" y="943" font-size="12.5" font-weight="600" fill="#9a6700">⚠ When the model has no vision</text>
+  <text x="940" y="958" font-size="11" fill="#24292f">The turn 400s at the provider: 'image input</text>
+  <text x="940" y="972" font-size="11" fill="#24292f">is not supported: this model is serving</text>
+  <text x="940" y="986" font-size="11" fill="#24292f">without vision' — the wire worked; the</text>
+  <text x="940" y="1000" font-size="11" fill="#24292f">model is the failure point.</text>
+
+  <!-- ======================= HALF A ARROWS ======================= -->
+  <g stroke="#0969da" stroke-width="1.6" fill="none" marker-end="url(#arrowReq)">
+    <line x1="164" y1="226" x2="164" y2="242"/>
+    <line x1="164" y1="328" x2="164" y2="344"/>
+    <line x1="164" y1="416" x2="414" y2="432"/>
+    <line x1="414" y1="560" x2="718" y2="576"/>
+    <line x1="718" y1="662" x2="1095" y2="678"/>
+    <line x1="1095" y1="792" x2="1095" y2="808"/>
+  </g>
+  <line x1="1095" y1="908" x2="1095" y2="922" stroke="#8250df" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowAgent)"/>
+
+  <!-- ======================= DIVIDER ======================= -->
+  <rect x="28" y="1038" width="1244" height="68" rx="8" fill="#f6f8fa" stroke="#57606a" stroke-dasharray="5 4"/>
+  <text x="650" y="1066" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2328">the agent works</text>
+  <text x="650" y="1086" text-anchor="middle" font-size="11.5" fill="#57606a">everything above is the request going down · everything below is the answer coming back</text>
+  <line x1="1095" y1="1010" x2="1095" y2="1170" stroke="#8250df" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowAgent)"/>
+
+  <!-- ======================= LANE HEADERS (half B) ======================= -->
+  <rect x="28" y="1114" width="272" height="52" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="164" y="1136" text-anchor="middle" font-weight="700" fill="#0969da">PHONE</text>
+  <text x="164" y="1154" text-anchor="middle" font-size="11" fill="#1f2328">browser tab · web-client (TS)</text>
+
+  <rect x="310" y="1114" width="208" height="52" rx="8" fill="#f6f8fa" stroke="#57606a" stroke-width="1.5"/>
+  <text x="414" y="1136" text-anchor="middle" font-weight="700" fill="#1f2328">TRANSPORT</text>
+  <text x="414" y="1154" text-anchor="middle" font-size="11" fill="#57606a">ws://:3000 · wss://:3443 (serve)</text>
+
+  <rect x="528" y="1114" width="380" height="52" rx="8" fill="#fff8c5" stroke="#9a6700" stroke-width="1.5"/>
+  <text x="718" y="1136" text-anchor="middle" font-weight="700" fill="#9a6700">RELAY — the dumb pipe</text>
+  <text x="718" y="1154" text-anchor="middle" font-size="11" fill="#57606a">unbien-relay (Rust) · :3000</text>
+
+  <rect x="918" y="1114" width="354" height="52" rx="8" fill="#fbefff" stroke="#8250df" stroke-width="1.5"/>
+  <text x="1095" y="1136" text-anchor="middle" font-weight="700" fill="#8250df">MACHINE</text>
+  <text x="1095" y="1154" text-anchor="middle" font-size="11" fill="#57606a">pi session + @geohar/un-bien extension</text>
+
+  <!-- lane backgrounds half B -->
+  <rect x="28" y="1174" width="272" height="840" rx="8" fill="#ddf4ff" opacity="0.28"/>
+  <rect x="310" y="1174" width="208" height="840" rx="8" fill="#f6f8fa" opacity="0.7"/>
+  <rect x="528" y="1174" width="380" height="840" rx="8" fill="#fff8c5" opacity="0.3"/>
+  <rect x="918" y="1174" width="354" height="840" rx="8" fill="#fbefff" opacity="0.35"/>
+
+  <line x1="305" y1="1174" x2="305" y2="2014" stroke="#57606a" stroke-width="1" stroke-dasharray="3 4"/>
+  <line x1="523" y1="1174" x2="523" y2="2014" stroke="#57606a" stroke-width="1" stroke-dasharray="3 4"/>
+  <line x1="913" y1="1174" x2="913" y2="2014" stroke="#8250df" stroke-width="1.5" stroke-dasharray="6 4"/>
+
+  <!-- ======================= HALF B : RESPONSE ======================= -->
+
+  <!-- 8 -->
+  <rect x="928" y="1174" width="334" height="86" rx="8" fill="#fbefff" stroke="#8250df"/>
+  <text x="940" y="1193" font-size="12.5" font-weight="600" fill="#8250df">8 · pi emits session events</text>
+  <text x="940" y="1208" font-size="11" fill="#24292f">Text deltas, tool calls, image blocks,</text>
+  <text x="940" y="1222" font-size="11" fill="#24292f">agent_settled — one continuous stream;</text>
+  <text x="940" y="1236" font-size="11" fill="#24292f">the extension maps each to an envelope</text>
+  <text x="940" y="1250" font-size="11" fill="#24292f">event (docs/rpc-on-event-map.md).</text>
+
+  <!-- 9 -->
+  <rect x="538" y="1276" width="360" height="86" rx="8" fill="#fff8c5" stroke="#9a6700"/>
+  <text x="550" y="1295" font-size="12.5" font-weight="600" fill="#9a6700">9 · Broadcast to the room</text>
+  <text x="550" y="1310" font-size="11" fill="#24292f">Live plane: ONE envelope to every attached</text>
+  <text x="550" y="1324" font-size="11" fill="#24292f">device — images inline (the native app</text>
+  <text x="550" y="1338" font-size="11" fill="#24292f">expects bytes there). The relay routes,</text>
+  <text x="550" y="1352" font-size="11" fill="#24292f">holds nothing, strips nothing.</text>
+
+  <!-- 10 -->
+  <rect x="320" y="1378" width="188" height="58" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="330" y="1397" font-size="12.5" font-weight="600" fill="#1f2328">10 · Over the wire</text>
+  <text x="330" y="1412" font-size="11" fill="#24292f">ws frames, or wss through</text>
+  <text x="330" y="1426" font-size="11" fill="#24292f">tailscale serve.</text>
+
+  <!-- 11 -->
+  <rect x="38" y="1452" width="252" height="86" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="50" y="1471" font-size="12.5" font-weight="600" fill="#0969da">11 · The fold updates live</text>
+  <text x="50" y="1486" font-size="11" fill="#24292f">store.ts/reducer.ts: deltas coalesce</text>
+  <text x="50" y="1500" font-size="11" fill="#24292f">onto the row message_end finalizes;</text>
+  <text x="50" y="1514" font-size="11" fill="#24292f">tool cards run → ok; settle reconciles</text>
+  <text x="50" y="1528" font-size="11" fill="#24292f">the fold against pi's record.</text>
+
+  <!-- 12 -->
+  <rect x="538" y="1554" width="360" height="114" rx="8" fill="#fff8c5" stroke="#9a6700"/>
+  <text x="550" y="1573" font-size="12.5" font-weight="600" fill="#9a6700">12 · Reload: replay, paged</text>
+  <text x="550" y="1588" font-size="11" fill="#24292f">get_entries{since, imageRefs:true} walks</text>
+  <text x="550" y="1602" font-size="11" fill="#24292f">one page per call; the empty page ends it.</text>
+  <text x="550" y="1616" font-size="11" fill="#24292f">Images come back as HANDLES — {image_ref,</text>
+  <text x="550" y="1630" font-size="11" fill="#24292f">ref = sha256-prefix, mime, bytes} — not</text>
+  <text x="550" y="1644" font-size="11" fill="#24292f">bytes. Content-addressed: two copies of</text>
+  <text x="550" y="1658" font-size="11" fill="#24292f">one picture, one handle.</text>
+
+  <!-- 13 -->
+  <rect x="320" y="1684" width="188" height="72" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="330" y="1703" font-size="12.5" font-weight="600" fill="#1f2328">13 · get_image{ref}</text>
+  <text x="330" y="1718" font-size="11" fill="#24292f">the bytes of ONE picture,</text>
+  <text x="330" y="1732" font-size="11" fill="#24292f">only when asked.</text>
+
+  <!-- 14 -->
+  <rect x="38" y="1772" width="252" height="86" rx="8" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="50" y="1791" font-size="12.5" font-weight="600" fill="#0969da">14 · Cost only when asked</text>
+  <text x="50" y="1806" font-size="11" fill="#24292f">image-load.ts: IntersectionObserver,</text>
+  <text x="50" y="1820" font-size="11" fill="#24292f">240 px lead, one fetch per picture</text>
+  <text x="50" y="1834" font-size="11" fill="#24292f">per page; header ▣ N walks the log.</text>
+  <text x="50" y="1848" font-size="11" fill="#24292f">Tap → dialog viewer + open in tab.</text>
+
+  <!-- 15 -->
+  <rect x="38" y="1874" width="252" height="86" rx="8" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
+  <text x="50" y="1893" font-size="12.5" font-weight="600" fill="#1a7f37">15 · agent_settled — terminal</text>
+  <text x="50" y="1908" font-size="11" fill="#24292f">The fold settles; ■ aborts;</text>
+  <text x="50" y="1922" font-size="11" fill="#24292f">detach stops THIS device only — the</text>
+  <text x="50" y="1936" font-size="11" fill="#24292f">session keeps running for every</text>
+  <text x="50" y="1950" font-size="11" fill="#24292f">other viewer.</text>
+
+  <!-- ======================= HALF B ARROWS ======================= -->
+  <g stroke="#1a7f37" stroke-width="1.6" fill="none" marker-end="url(#arrowRes)">
+    <line x1="1095" y1="1260" x2="718" y2="1276"/>
+    <line x1="718" y1="1362" x2="414" y2="1378"/>
+    <line x1="414" y1="1436" x2="164" y2="1452"/>
+    <line x1="164" y1="1538" x2="718" y2="1554"/>
+    <line x1="718" y1="1668" x2="414" y2="1684"/>
+    <line x1="414" y1="1756" x2="164" y2="1772"/>
+    <line x1="164" y1="1858" x2="164" y2="1874"/>
+  </g>
+
+  <!-- ======================= FOOTER ======================= -->
+  <rect x="28" y="2014" width="600" height="104" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="44" y="2036" font-size="12.5" font-weight="700" fill="#1f2328">Reading this</text>
+  <line x1="44" y1="2054" x2="84" y2="2054" stroke="#0969da" stroke-width="1.6" marker-end="url(#arrowReq)"/>
+  <text x="94" y="2058" font-size="11" fill="#24292f">the request going down — phone to machine</text>
+  <line x1="44" y1="2076" x2="84" y2="2076" stroke="#1a7f37" stroke-width="1.6" marker-end="url(#arrowRes)"/>
+  <text x="94" y="2080" font-size="11" fill="#24292f">the answer coming back — machine to phone</text>
+  <line x1="44" y1="2098" x2="84" y2="2098" stroke="#8250df" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrowAgent)"/>
+  <text x="94" y="2102" font-size="11" fill="#24292f">work inside the machine, across the process boundary</text>
+
+  <rect x="660" y="2014" width="612" height="104" rx="8" fill="#fff8c5" stroke="#9a6700"/>
+  <text x="676" y="2036" font-size="12.5" font-weight="700" fill="#9a6700">If the phone vanishes mid-run</text>
+  <text x="676" y="2056" font-size="11" fill="#24292f">The turn keeps running on the machine; the session JSONL is the</text>
+  <text x="676" y="2070" font-size="11" fill="#24292f">durable backstop. A reload re-opens the room AND the row you were</text>
+  <text x="676" y="2084" font-size="11" fill="#24292f">on — view state is a row id, not a pixel offset — and replay</text>
+  <text x="676" y="2098" font-size="11" fill="#24292f">reconstructs history. Pictures return as handles, fetched on scroll.</text>
+
+  <rect x="28" y="2134" width="1244" height="64" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="44" y="2154" font-size="12" font-weight="700" fill="#1f2328">Side paths</text>
+  <text x="44" y="2172" font-size="11" fill="#24292f">Pairing + attach (the way in): docs/images/web-handshake.svg · Remote launch: the launcher's is_daemon room answers</text>
+  <text x="44" y="2186" font-size="11" fill="#24292f">ub.session_launch → a tmux window → the new session's announce echoes launchReq, and the client auto-opens it.</text>
+</svg>

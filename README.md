@@ -19,7 +19,7 @@ sessions (and agents) can talk to each other.
 [Docs](https://docs.georgeharker.com/un-bien) ·
 [Install & setup](https://docs.georgeharker.com/un-bien/install.html)
 
-**Cloned this repo?** Start at [`INSTALL.md`](INSTALL.md): one script,
+**Cloned this repo?** Start at [`RUNBOOK.md`](RUNBOOK.md) — the one-screen lane — or at [`INSTALL.md`](INSTALL.md): one script,
 `./scripts/setup-from-clone.sh`, builds and runs everything from this checkout —
 the relay as a service, the launcher daemon, this checkout as the Pi extension,
 and the browser client.
@@ -36,7 +36,7 @@ and the browser client.
 | `relay/`     | The WebSocket relay (Rust, package `un-bien-relay`). A dumb routing pipe — TLS in transit; the operator can see routed plaintext, so self-host one you trust. |
 | `HomebrewFormula/` | Homebrew packaging for the native relay. See the [Homebrew guide](docs/homebrew.md). |
 | `scripts/`   | `setup-from-clone.sh` (clone to running setup), `relay-service.sh` (relay as a user service), `revoke-peer.sh` (audit paired devices), release.               |
-| `docs/`      | Protocol notes and fixtures.                                                                                                                                  |
+| `docs/`      | Protocol notes, fixtures and diagrams.                                                                                                                                  |
 
 ## Attribution
 

@@ -2,7 +2,8 @@
 
 Practical steps: what has to be running, how to pair, what the buttons do, and how
 to capture a fixture. For _why_ the fold is shaped the way it is, read `README.md`
-and `../DESIGN.md`.
+and `../DESIGN.md`. For the one-screen setup lane — clone, running, fixing what
+breaks — see [`../RUNBOOK.md`](../RUNBOOK.md).
 
 Everything below was run against a real pi session on 2026-11-20.
 

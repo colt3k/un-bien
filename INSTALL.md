@@ -12,6 +12,10 @@ Three pieces run, and all three come from this checkout: the **relay** (an OS
 service), the **launcher** daemon (starts sessions on this machine), and the
 **browser client**. Pairing is what connects your phone to them.
 
+> **One screen?** [`RUNBOOK.md`](RUNBOOK.md) is the short lane: prerequisites
+> checklist, the single command, pairing, and a troubleshooting table. This file
+> is the long form.
+
 ---
 
 ## Prerequisites
@@ -236,6 +240,7 @@ socket ports are ephemeral, and NAT collapses several devices onto one address.
 
 | Want                                               | Read                                             |
 | -------------------------------------------------- | ------------------------------------------------ |
+| From clone to running, one screen                  | [`RUNBOOK.md`](RUNBOOK.md)                       |
 | What each setup step is for, fixing a step by hand | [`docs/from-clone.md`](docs/from-clone.md)       |
 | Using the client day to day                        | [`web-client/USAGE.md`](web-client/USAGE.md)     |
 | Every config key and environment variable          | [`docs/env-vars.md`](docs/env-vars.md)           |
