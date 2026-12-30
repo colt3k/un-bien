@@ -32,9 +32,11 @@ struct EntityStack: View {
     private func entityView(_ entity: MarkdownEntity) -> some View {
         switch entity {
         case .prose(let attributed):
-            Text(attributed).textSelection(.enabled)
+            // Prose runs join every consecutive paragraph: long ones are cut
+            // at blank lines into pieces iOS draws reliably (TallText).
+            TallText(text: attributed, cuts: .paragraphs, fontSize: typography.bodySize)
+                .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-
         case .heading(let level, let text):
             Text(text).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,6 +55,22 @@ struct EntityStack: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(TranscriptMetrics.codeBlockPadding)
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                // Copies the whole block: text selection stops at a TallText
+                // piece. An overlay, so the block's height is unchanged.
+                .overlay(alignment: .topTrailing) {
+                    Button {
+                        copyToPasteboard(source)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryText)
+                            .padding(6)
+                            .background(theme.surface, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(4)
+                    .accessibilityLabel("Copy code")
+                }
 
         case .table(let model):
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {

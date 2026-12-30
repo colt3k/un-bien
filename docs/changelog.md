@@ -6,6 +6,34 @@ requirements where they matter.
 
 ## App
 
+### 1.6.2 (build 33)
+
+- **Long text always shows as you scroll.** Long code blocks, tool output
+  (shell output, file reads, diffs), long messages you sent and expanded
+  thinking now draw as soon as they're on screen, instead of an empty box
+  until you'd scrolled partway in (1.6.1 fixed this for long prose only).
+- **Copying long blocks.** Code blocks have a copy button, and long tool
+  output and thinking can be copied whole with a long press.
+- **Messages are never lost when the connection drops.** A message you send
+  or queue stays above the composer until the machine confirms it ("Sending…",
+  then "Not sent" with Retry and Delete if the connection is down or no
+  reply comes). Unsent messages go again automatically, in the order you
+  typed them, when the session reconnects, and run once even when an earlier
+  attempt did arrive (needs un-bien 0.25.23 for that guarantee; older
+  extensions accept the resend as a new message).
+
+### 1.6.1 (build 31)
+
+- **Permission prompts read properly.** Prompts from pi-permission-system
+  now reach the phone with the question formatted (tool, command, paths and
+  the reason as a list, long commands as code), and "No, provide reason"
+  and a subagent's session-grant scope are answered in the same sheet
+  (needs un-bien 0.25.21; older extensions show the prompt as before).
+- **Long messages show their text straight away** while scrolling, instead
+  of an empty bubble until you were halfway in.
+- **Rotation keeps the transcript the right width** on iPhone, changing
+  width and height together.
+
 ### 1.6.0 (build 30)
 
 **Tool output rendering**

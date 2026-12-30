@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
 # un-bien launcher daemon — the headless machine-presence peer.
 #
@@ -31,7 +31,7 @@
 # daemon tracks; pi session storage + logs land under /config (PI's
 # agent dir) — mount volumes at both to survive image updates.
 
-FROM node:22-slim
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
 
 # tmux + a login shell: the launch path spawns sessions in tmux inside a
 # login shell (the tmux-launch lesson — a bare argv spawn misses PATH).
