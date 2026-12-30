@@ -21,16 +21,16 @@ drive a Pi session from a browser, this is the checkout.
 | 2     | [`georgeharker/un-bien`](https://github.com/georgeharker/un-bien) — George Harker | The rpc-envelope protocol, the native SwiftUI app, the monorepo, the launcher daemon, the CLI, the durable plane, the conformance corpus, App Store shipping. |
 | 3     | **this fork** — Gil Collins                                                       | The browser client, the corpus grown into a real harness, the from-clone operator story, and the machine-side changes those needed.                           |
 
-Measured against upstream `main` on 2026-11-25:
+Measured against upstream `main` on 2026-12-30, after the merge through `0.25.24`:
 
 |                  |                                                                                       |
 | ---------------- | ------------------------------------------------------------------------------------- |
 | Branch point     | `cdee234` (2026-11-16) — the first fork commit is `0b4eb77`, the browser-client spike |
-| Ahead            | **151 commits** (148 excluding merges)                                                |
-| Behind           | **5 commits** — upstream is merged in regularly, not abandoned                        |
-| Merge-base today | `080ba05` (2026-11-21), after three upstream merges: `f32638f`, `93446ac`, `548e94f`  |
+| Ahead            | **178 commits** (174 excluding merges)                                                |
+| Behind           | **0** — upstream is merged in regularly, not abandoned                                |
+| Merge-base today | `62ce9d3` (2026-12-17), after four upstream merges: `f32638f`, `93446ac`, `548e94f`, `0ff96c3` |
 
-Rough size of the delta, by area:
+Rough size of the delta, by area (the 2026-11-25 snapshot; the fork has grown since):
 
 | Area          | Added   | Removed | What it is                                                                   |
 | ------------- | ------- | ------- | ---------------------------------------------------------------------------- |
@@ -164,11 +164,15 @@ text, which is the exact shape of "we lost characters" and also of a client that
 joined mid-stream, the record wins. A row whose text genuinely differs is left
 alone, because reflowing text someone has already read is worse than a gap.
 
-015's golden had recorded the dropped text, so it changed. **The Swift client
-still applies the old rule, so its conformance run against 015 now fails until it
-is fixed too.** That is a real divergence, not a flaky fixture: either port the
-fix to `SessionState.swift` or mark the scenario fork-divergent. The scenario's
-`meta.json` carries the full note.
+015's golden had recorded the dropped text, so it changed — and for a couple of
+days that was a genuine fork-vs-app divergence: the golden was regenerated on
+2026-11-27 while the Swift fold still applied the old rule, so its conformance
+run was red on 015. The app was fixed the same day (`88c5be3`, "app: stop eating
+repeated characters in the live fold"): the content-equality guard is gone from
+`SessionState.swift`, the settle step reconciles by subsequence there too, and
+`testIdenticalAdjacentDeltasAllApply` pins the rule. One golden, three runners,
+all green — the "mark it fork-divergent" escape hatch was never needed. The
+scenario's `meta.json` carries the full note.
 
 ---
 
@@ -261,8 +265,8 @@ Worth saying, because it bounds the risk of running it:
 
 ## Keeping the fork sane
 
-- Upstream is merged in, not cherry-picked around — three merges so far, currently
-  5 commits behind.
+- Upstream is merged in, not cherry-picked around — four merges so far, currently
+  0 commits behind (last: `0ff96c3`, 2026-12-30, through `0.25.24`).
 - `contracts/conformance/capture-build.json` records which published build each
   fixture came from, and the corpus test fails if the pin drifts. It also carries a
   correction of an earlier wrong claim the fork made about its own state — kept
