@@ -16,8 +16,11 @@
 # ports, and the standalone processes are sleep-scripts at the exact paths
 # pgrep matches.
 #
-# The mutation verbs (start/stop/install/uninstall) are out of scope here:
-# status is the read path, and the read path is what has to be true.
+# The mutation verbs are covered too, in two modes: --dry-run asserts the
+# printed plan changes nothing, and the real run executes against the shims
+# (launchctl calls recorded, spawned processes killed by pid, plists under
+# the fake HOME). start/stop/install/uninstall never touch real launchd,
+# real ports, or real processes.
 #
 # Run: scripts/unbien.test.sh
 #
@@ -44,6 +47,12 @@ cleanup() {
   for p in "${STUB_PIDS[@]:-}" "${FAKE_PIDS[@]:-}"; do
     [[ -n "$p" ]] && kill "$p" 2>/dev/null || true
   done
+  # Processes the script itself spawned (nohup'd, so not in FAKE_PIDS) and
+  # the responders they started: found by command line under the temp root,
+  # and by pid file. The stub servers are excluded from the command-line
+  # sweep on purpose — their `node -e` source embeds temp paths, and they
+  # have their own pid list.
+  kill_all_fakes 2>/dev/null || true
   return 0
 }
 trap 'cleanup; rm -rf "$TMP"' EXIT
@@ -102,13 +111,24 @@ mkdir -p "$FAKE_HOME" "$SHIM" "$FAKE_STATE"
 
 # Fake launchctl. `print` is keyed per label (FAKE_RELAY / FAKE_WEB /
 # FAKE_LAUNCHER: running | stopped | absent) because unbien.sh drives three
-# units at once and their states differ by design. `print-disabled` feeds the
-# shape svc_inspect names explicitly: bootstrapping a disabled label fails
-# with a bare I/O error, so status checks the disabled list before guessing.
+# units at once and their states differ by design. Stateful for the mutation
+# tests: bootstrap marks the label launched so a later `print` reports
+# running (the way a real bootstrap starts the job), bootout clears the mark,
+# kickstart only records — the crash-loop test needs "kicked, still not up".
+# `print-disabled` feeds the shape svc_inspect names explicitly: bootstrapping
+# a disabled label fails with a bare I/O error, so status checks the disabled
+# list before guessing.
 cat >"$SHIM/launchctl" <<'SHIM'
 #!/usr/bin/env bash
+keyof() { case "${1:-}" in *relay*) echo relay ;; *web*) echo web ;; *launcher*) echo launcher ;; *) echo other ;; esac; }
+flagof() { printf '%s/launched-%s' "${FAKE_STATE:-/tmp}" "$(keyof "${1:-}")"; }
+rec() { if [[ -n "${FAKE_STATE:-}" ]]; then printf '%s\n' "$*" >>"$FAKE_STATE/launchctl.calls"; fi; }
 case "${1:-}" in
   print)
+    if [[ -f "$(flagof "${2:-}")" ]]; then
+      printf '%s\n' "${2:-}:" $'\tstate = running' $'\tpid = 4242'
+      exit 0
+    fi
     state="absent"
     case "${2:-}" in
       *relay) state="${FAKE_RELAY:-absent}" ;;
@@ -117,10 +137,10 @@ case "${1:-}" in
     esac
     case "$state" in
       running)
-        printf '%s\n' "$2:" $'\tstate = running' $'\tpid = 4242'
+        printf '%s\n' "${2:-}:" $'\tstate = running' $'\tpid = 4242'
         ;;
       stopped)
-        printf '%s\n' "$2:" $'\tstate = not running' $'\tlast exit code = 1'
+        printf '%s\n' "${2:-}:" $'\tstate = not running' $'\tlast exit code = 1'
         ;;
       *) exit 3 ;; # not loaded
     esac
@@ -128,8 +148,20 @@ case "${1:-}" in
   print-disabled)
     printf '%s\n' "${FAKE_DISABLED_LIST:-}"
     ;;
-  bootstrap | bootout | kickstart | load)
-    printf '%s\n' "$*" >>"${FAKE_STATE:-/dev/null}/launchctl.calls"
+  bootstrap)
+    rec "$@"
+    # bootstrap's shape is `bootstrap <domain> <plist>` — the label lives in $3
+    if [[ -n "${FAKE_STATE:-}" ]]; then touch "$(flagof "${3:-}")"; fi
+    ;;
+  kickstart | enable)
+    rec "$@"
+    ;;
+  bootout)
+    rec "$@"
+    for a in "$@"; do
+      f="$(flagof "$a")"
+      [[ -f "$f" ]] && rm -f "$f" || true
+    done
     ;;
 esac
 exit 0
@@ -225,6 +257,70 @@ mkdir -p "$FAKE_ROOT/scripts"
 cp "$SCRIPT" "$FAKE_ROOT/scripts/unbien.sh"
 SCRIPT_UNDER_TEST="$FAKE_ROOT/scripts/unbien.sh"
 
+# The pieces unbien.sh delegates to or checks for, all fake, all recording.
+# start.sh stands in for web-client's: `relay up` and `preview` each
+# background a responder on the port the environment names (the same port the
+# wait loops poll), so the service and standalone start paths both reach a
+# real 200 without a real vite.
+mkdir -p "$FAKE_ROOT/web-client/scripts" "$FAKE_ROOT/web-client/node_modules/vite/bin" "$FAKE_ROOT/bin" "$FAKE_ROOT/extension/dist" "$FAKE_ROOT/relay/target/release"
+cat >"$FAKE_ROOT/web-client/scripts/start.sh" <<'FAKE'
+#!/bin/bash
+echo "$*" >> "${UNBIEN_STATE_DIR:-/tmp}/web-start.calls"
+case "${1:-}" in
+  relay)
+    RESPOND_PORT="${UNBIEN_RELAY_PORT:-0}" RESPOND_MODE=relay \
+      node "$(dirname "$0")/../../bin/responder.js" \
+      >>"${UNBIEN_STATE_DIR:-/tmp}/responder.log" 2>&1 &
+    ;;
+  preview)
+    RESPOND_PORT="${UNBIEN_WEB_PORT:-0}" RESPOND_MODE=web \
+      node "$(dirname "$0")/../../bin/responder.js" \
+      >>"${UNBIEN_STATE_DIR:-/tmp}/responder.log" 2>&1 &
+    ;;
+esac
+exit 0
+FAKE
+cat >"$FAKE_ROOT/bin/responder.js" <<'FAKE'
+// Fake endpoint for the wait loops: relay mode answers anything with OK
+// (what `curl -fsS /health` needs); web mode answers 200 + text/html (the
+// only answer a browser accepts). Records its own pid for cleanup — the
+// process may have replaced a wrapper script by exec, so $! is unreliable.
+const http = require("node:http");
+const fs = require("node:fs");
+const mode = process.env.RESPOND_MODE || "relay";
+fs.appendFileSync((process.env.UNBIEN_STATE_DIR || "/tmp") + "/responder.pids", process.pid + "\n");
+http.createServer((req, res) => {
+  if (mode === "web") {
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "text/html");
+    res.end("<!doctype html>");
+  } else {
+    res.statusCode = 200;
+    res.end("OK");
+  }
+}).listen(Number(process.env.RESPOND_PORT || 0), "127.0.0.1");
+FAKE
+: >"$FAKE_ROOT/web-client/node_modules/vite/bin/vite.js"
+# install's precondition (dist exists) and its launcher delegation, which
+# runs through this entry point: it records its argv so the mutation
+# scenarios can assert on it. A function because two places need it — the
+# cold-box test deletes it, and the all-running test must restore the full
+# recorder, not a truncated one, for the install tests that follow.
+make_dist_recorder() {
+  mkdir -p "$FAKE_ROOT/extension/dist"
+  cat >"$FAKE_ROOT/extension/dist/index.js" <<'FAKE'
+const fs = require("node:fs");
+const dir = process.env.UNBIEN_STATE_DIR || "/tmp";
+fs.appendFileSync(dir + "/node-index.calls", process.argv.slice(2).join(" ") + "\n");
+console.log("fake extension index: " + process.argv.slice(2).join(" "));
+FAKE
+}
+make_dist_recorder
+printf '#!/bin/bash\necho "$*" >> "${UNBIEN_STATE_DIR:-/tmp}/relay-service.calls"\nexit 0\n' >"$FAKE_ROOT/scripts/relay-service.sh"
+printf '#!/bin/bash\necho "$*" >> "${UNBIEN_STATE_DIR:-/tmp}/web-service.calls"\nexit 0\n' >"$FAKE_ROOT/scripts/web-service.sh"
+printf '#!/bin/bash\nsleep 60\n' >"$FAKE_ROOT/relay/target/release/unbien-relay"
+chmod +x "$FAKE_ROOT/scripts/relay-service.sh" "$FAKE_ROOT/scripts/web-service.sh" "$FAKE_ROOT/web-client/scripts/start.sh" "$FAKE_ROOT/relay/target/release/unbien-relay"
+
 # A process whose command line contains a given path — the shape pgrep -f
 # matches for the standalone detection. A sleep-script at the exact path is
 # enough; the contents never execute meaningfully.
@@ -242,12 +338,59 @@ spawn_fake() { # path  [args…]
 reset_plists() { rm -rf "$PLIST_DIR"; mkdir -p "$PLIST_DIR"; }
 put_plist() { printf '<?xml version="1.0"?>\n' >"$PLIST_DIR/$1.plist"; }
 
+# A port nothing listens on: bind, read the port, close. Used where a check
+# must see an empty port (the guards) before a fake binds it (the starts).
+free_port() { node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();})'; }
+
+# Kill everything the script-under-test itself spawned: processes whose
+# command line is under the temp root (the stub servers are excluded — their
+# `node -e` source embeds temp paths but they have their own pid list), plus
+# every responder by pid file.
+# pids of processes under the temp root that are NOT the stub servers.
+# The stubs' `node -e` source embeds temp port-file paths, so a content
+# filter cannot tell them apart — exclude by pid instead.
+fake_pids() {
+  local q skip f
+  for q in $(pgrep -f "${TMP//./\\.}" 2>/dev/null || true); do
+    skip=0
+    for f in "${STUB_PIDS[@]:-}"; do
+      [[ "$q" == "$f" ]] && { skip=1; break; }
+    done
+    [[ "$skip" == 0 ]] && printf '%s\n' "$q"
+  done
+}
+
+kill_all_fakes() {
+  local q f
+  for q in $(fake_pids); do
+    kill "$q" 2>/dev/null || true
+  done
+  for f in "${FAKE_STATE:-/nonexistent}"/responder.pids; do
+    [[ -f "$f" ]] && while read -r q; do [[ -n "$q" ]] && kill "$q" 2>/dev/null || true; done <"$f"
+  done
+  sleep 0.3
+}
+
+# Back to a clean slate between mutation scenarios: no recorded calls, no
+# launchd flags, no plists, no leftover processes, no scenario-created
+# binaries (the delegating scripts and the fake repo build stay — they are
+# the shims, not the state).
+reset_mutations() {
+  kill_all_fakes
+  rm -rf "$FAKE_STATE" "$FAKE_HOME/.cargo" 2>/dev/null || true
+  rm -f "$FAKE_ROOT/extension/dist/bin/launcher.js" 2>/dev/null || true
+  mkdir -p "$FAKE_STATE"
+  reset_plists
+  FAKE_PIDS=()
+}
+
 run() { # args… — run the script under test, isolated
   OUT="$(
     HOME="$FAKE_HOME" \
       XDG_CONFIG_HOME="$FAKE_HOME/.config" \
       PATH="$SHIM:$PATH" \
       UNBIEN_STATE_DIR="$FAKE_STATE" \
+      FAKE_STATE="$FAKE_STATE" \
       UNBIEN_RELAY_PORT="${RELAY_ENV_OVERRIDE:-$CLOSED_PORT}" \
       UNBIEN_WEB_PORT="${WEB_ENV_OVERRIDE:-$CLOSED_PORT}" \
       FAKE_RELAY="${FAKE_RELAY:-absent}" \
@@ -288,8 +431,7 @@ reset_plists
 put_plist com.georgeharker.unbien.relay
 put_plist com.georgeharker.unbien.web
 put_plist com.georgeharker.unbien.launcher
-mkdir -p "$FAKE_ROOT/extension/dist"
-: >"$FAKE_ROOT/extension/dist/index.js"
+make_dist_recorder
 FAKE_RELAY=running FAKE_WEB=running FAKE_LAUNCHER=running \
   RELAY_ENV_OVERRIDE="$RELAY_PORT_ENV" WEB_ENV_OVERRIDE="$WEB_PORT_ENV" \
   FAKE_TAILSCALE=fronts FAKE_TAILSCALE_PORT="$WEB_PORT_ENV" \
@@ -374,6 +516,190 @@ FAKE_SYSTEMD=active RELAY_ENV_OVERRIDE="$RELAY_PORT_ENV" \
   run --backend systemd status
 has "backend: systemd" "systemd: the backend is named"
 has "state    running — pid 4242" "systemd: an active unit reports running with its pid"
+
+# ── mutations: the dry-run plan ─────────────────────────────────────────────
+# start --dry-run must print the plan and change nothing: no process spawned,
+# no call recorded. The cold box also exercises the two guards web and
+# launcher hit before any dry check — they are reads, so they run either way.
+reset_mutations
+run start --dry-run
+has "[dry-run] nohup" "dry-run: the standalone relay spawn is printed, not executed"
+has "start the relay first" "dry-run: web's relay-first guard runs (a read, not a mutation)"
+has "missing — build the extension" "dry-run: launcher's build guard runs"
+if [[ -z "$(fake_pids)" ]]; then
+  ok "dry-run: nothing spawned"
+else
+  no "dry-run: nothing spawned" "survivors: $(fake_pids | tr '\n' ' ')"
+fi
+
+# ── mutations: start refuses to collide ─────────────────────────────────────
+# The mixed-state contract: a service start next to a running standalone is
+# refused, never papered over — the port or the control room would conflict.
+reset_mutations
+put_plist com.georgeharker.unbien.relay
+spawn_fake "$FAKE_HOME/.cargo/bin/unbien-relay"
+run start
+has "so the service can take" "guard: the relay service refuses while a standalone relay runs"
+
+reset_mutations
+put_plist com.georgeharker.unbien.launcher
+spawn_fake "$FAKE_ROOT/extension/dist/bin/launcher.js"
+run start
+has "two control rooms" "guard: the launcher service refuses while a standalone daemon runs"
+
+# A foreign process on the page port: the port and the units disagree, and
+# status/start each say so in their own words.
+reset_mutations
+put_plist com.georgeharker.unbien.web
+WEB_ENV_OVERRIDE="$WEB_PORT_ENV" run start
+has "held by pid" "guard: a foreign process on :WEB_PORT stops the web service start"
+
+# ── mutations: start, service world ─────────────────────────────────────────
+# All three units installed and stopped. The relay comes up through
+# web-client's start.sh (faked: records, then binds a responder on the port
+# the wait loop polls), the page through web-service.sh, the launcher through
+# a real launchd bootstrap (the stateful shim reports it running after).
+reset_mutations
+put_plist com.georgeharker.unbien.relay
+put_plist com.georgeharker.unbien.web
+put_plist com.georgeharker.unbien.launcher
+X="$(free_port)"
+Y="$(free_port)"
+RELAY_ENV_OVERRIDE="$X" WEB_ENV_OVERRIDE="$Y" \
+  FAKE_RELAY=stopped FAKE_WEB=absent FAKE_LAUNCHER=absent \
+  run start
+has "relay healthy on :$X (service)" "start: the relay service answers on its port"
+has "web up (service)" "start: the page service starts through web-service.sh"
+has "launcher running (service, pid 4242)" "start: bootstrap starts the launcher and it is seen running"
+has "everything is up" "start: all three up"
+[[ "$RC" == 0 ]] && ok "start: exit 0 when everything is up" ||
+  no "start: exit 0 when everything is up" "exit $RC"
+grep -q "relay up" "$FAKE_STATE/web-start.calls" 2>/dev/null &&
+  ok "start: the relay went through web-client's start.sh" ||
+  no "start: the relay went through web-client's start.sh"
+grep -q "^start$" "$FAKE_STATE/web-service.calls" 2>/dev/null &&
+  ok "start: web-service.sh start was called" ||
+  no "start: web-service.sh start was called"
+grep -q "bootstrap" "$FAKE_STATE/launchctl.calls" 2>/dev/null &&
+  ok "start: launchd bootstrap recorded" ||
+  no "start: launchd bootstrap recorded"
+
+# ── mutations: the launcher that will not stay up ───────────────────────────
+# Loaded but dead: start kickstarts (it does not re-bootstrap a loaded job),
+# waits, and when the shim still reports dead, says so with the hint.
+reset_mutations
+put_plist com.georgeharker.unbien.launcher
+FAKE_LAUNCHER=stopped run start
+has "did not come up" "start: a kicked launcher that stays dead is called out"
+has "node path is gone" "start: the empty-log hint is on the failure"
+grep -q "kickstart" "$FAKE_STATE/launchctl.calls" 2>/dev/null &&
+  ok "start: a loaded-but-dead job is kickstarted, not re-bootstrapped" ||
+  no "start: a loaded-but-dead job is kickstarted, not re-bootstrapped"
+
+# ── mutations: start, standalone world ──────────────────────────────────────
+# No units at all: each component runs as its own process. The relay is the
+# installed copy answering /health; the page is start.sh preview serving HTML;
+# the launcher is node on a launcher.js that stays alive (a bash script would
+# die under node — this one must be valid JS).
+reset_mutations
+X="$(free_port)"
+Y="$(free_port)"
+mkdir -p "$FAKE_HOME/.cargo/bin"
+printf '#!/bin/bash\nRESPOND_PORT="$UNBIEN_RELAY_PORT" RESPOND_MODE=relay exec node "%s/bin/responder.js"\n' "$FAKE_ROOT" \
+  >"$FAKE_HOME/.cargo/bin/unbien-relay"
+chmod +x "$FAKE_HOME/.cargo/bin/unbien-relay"
+mkdir -p "$FAKE_ROOT/extension/dist/bin"
+printf 'setInterval(() => {}, 1000);\n' >"$FAKE_ROOT/extension/dist/bin/launcher.js"
+RELAY_ENV_OVERRIDE="$X" WEB_ENV_OVERRIDE="$Y" run start
+has "relay up standalone on :$X" "start: the standalone relay answers"
+has "web up standalone on :$Y" "start: the standalone page server serves HTML"
+has "launcher up standalone" "start: the standalone launcher process stays up"
+has "everything is up" "start: standalone world, all three up"
+[[ "$RC" == 0 ]] && ok "start: standalone world exits 0" ||
+  no "start: standalone world exits 0" "exit $RC"
+
+# ── mutations: stop ─────────────────────────────────────────────────────────
+# Boot-outs for the loaded units, a kill for the standalone page, and the
+# order: web first, launcher second, relay last — clients should notice the
+# pipe going, not mid-turn.
+reset_mutations
+put_plist com.georgeharker.unbien.relay
+put_plist com.georgeharker.unbien.launcher
+spawn_fake "$FAKE_ROOT/web-client/node_modules/vite/bin/vite.js" preview
+FAKE_RELAY=running FAKE_LAUNCHER=running run stop
+has "booting out com.georgeharker.unbien.launcher" "stop: the launcher unit is booted out"
+has "booting out com.georgeharker.unbien.relay" "stop: the relay unit is booted out"
+has "stopped web (pid" "stop: the standalone page server is killed, with its pid and command"
+hasnt "relay was not running" "stop: the running relay is not reported as idle"
+hasnt "launcher was not running" "stop: the running launcher is not reported as idle"
+has "everything is stopped" "stop: the summary"
+has "services stay stopped" "stop: the reload promise is on the screen"
+[[ "$RC" == 0 ]] && ok "stop: exit 0" || no "stop: exit 0" "exit $RC"
+L="$(grep -n launcher "$FAKE_STATE/launchctl.calls" 2>/dev/null | head -1 | cut -d: -f1)"
+R="$(grep -n relay "$FAKE_STATE/launchctl.calls" 2>/dev/null | head -1 | cut -d: -f1)"
+if [[ -n "$L" && -n "$R" && "$L" -lt "$R" ]]; then
+  ok "stop: launcher booted out before relay — the relay goes last"
+else
+  no "stop: launcher booted out before relay" "launcher@$L relay@$R"
+fi
+
+# ── mutations: install ──────────────────────────────────────────────────────
+# install's contract: after it, the service IS how it runs. A standalone
+# daemon gets taken over (killed, announced), then the three delegations run.
+reset_mutations
+spawn_fake "$FAKE_ROOT/extension/dist/bin/launcher.js"
+run install
+has "stopping standalone launcher — the service takes over" "install: the standalone daemon is taken over"
+has "stopped launcher (pid" "install: the takeover kills it, with its pid"
+grep -q "install" "$FAKE_STATE/relay-service.calls" 2>/dev/null &&
+  ok "install: relay-service.sh install called" ||
+  no "install: relay-service.sh install called"
+grep -q "install" "$FAKE_STATE/web-service.calls" 2>/dev/null &&
+  ok "install: web-service.sh install called" ||
+  no "install: web-service.sh install called"
+grep -q "install launcher" "$FAKE_STATE/node-index.calls" 2>/dev/null &&
+  ok "install: the extension installs the launcher unit" ||
+  no "install: the extension installs the launcher unit"
+has "installed: all three are user services" "install: the success summary"
+[[ "$RC" == 0 ]] && ok "install: exit 0" || no "install: exit 0" "exit $RC"
+
+# ── mutations: uninstall ────────────────────────────────────────────────────
+# Leaves nothing running, keeps the state: the units go through their owners,
+# the standalones are swept, and the screen says pairing survives.
+reset_mutations
+put_plist com.georgeharker.unbien.launcher
+spawn_fake "$FAKE_HOME/.cargo/bin/unbien-relay"
+run uninstall
+grep -q "uninstall launcher" "$FAKE_STATE/node-index.calls" 2>/dev/null &&
+  ok "uninstall: the launcher unit is removed through the extension" ||
+  no "uninstall: the launcher unit is removed through the extension"
+grep -q "uninstall" "$FAKE_STATE/relay-service.calls" 2>/dev/null &&
+  ok "uninstall: relay-service.sh uninstall called" ||
+  no "uninstall: relay-service.sh uninstall called"
+grep -q "uninstall" "$FAKE_STATE/web-service.calls" 2>/dev/null &&
+  ok "uninstall: web-service.sh uninstall called" ||
+  no "uninstall: web-service.sh uninstall called"
+has "stopped relay (pid" "uninstall: the standalone relay is swept"
+has "state untouched" "uninstall: pairing state is promised to survive"
+has "devices stay paired" "uninstall: the revocation pointer is on the screen"
+has "uninstalled: no un-bien services or processes remain" "uninstall: the success summary"
+[[ "$RC" == 0 ]] && ok "uninstall: exit 0" || no "uninstall: exit 0" "exit $RC"
+
+# ── mutations: dry-run install / uninstall ──────────────────────────────────
+# The plan prints, nothing executes: no call files appear, and the screen
+# says so. uninstall on a box without the launcher unit names the skip.
+reset_mutations
+run install --dry-run
+has "[dry-run]" "dry-run install: the delegations are printed"
+has "(dry-run: nothing changed)" "dry-run install: says nothing changed"
+if [[ ! -s "$FAKE_STATE/relay-service.calls" && ! -s "$FAKE_STATE/web-service.calls" && ! -s "$FAKE_STATE/node-index.calls" ]]; then
+  ok "dry-run install: nothing was executed"
+else
+  no "dry-run install: nothing was executed" "a call file appeared"
+fi
+run uninstall --dry-run
+has "not installed — nothing to do" "dry-run uninstall: the missing unit is named"
+has "(dry-run: nothing changed)" "dry-run uninstall: says nothing changed"
 
 # ── args ────────────────────────────────────────────────────────────────────
 run --bogus-flag status
